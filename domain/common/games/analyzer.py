@@ -24,7 +24,7 @@ def _call(method: str, path: str, timeout: float = 30, **kwargs):
 
 
 def start_job(job_id: str, video: str, stages: list[str], genre: str, context: dict, params: dict | None = None) -> dict:
-    """POST /jobs — 장르별 요청 {genre, context} (lol: match·set·terms_extra·cut_fixes, drama: tmdb_query·episode).
+    """POST /jobs — 장르별 요청 {genre, context} (lol: match·set·terms_extra, drama: tmdb_query·episode, 둘 다 review: 사람 검수 전체).
     다른 작업이 돌고 있으면 ApiError 409."""
     return _call("POST", "/jobs", json={"job_id": job_id, "video": video, "stages": stages, "genre": genre,
                                         "context": context, "params": params or {}})

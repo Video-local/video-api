@@ -160,19 +160,31 @@ def cuts(data: dict | None) -> list[dict]:
 
 
 def lines(data: dict | None) -> list[dict]:
-    """대사 [{id, start_sec, end_sec, language, text, ...}] 시작 시각 순. 컷 안의 lines(LoL) · line 자식(드라마)을 편다.
-    id 는 정수 (드라마 "line-3" → 3, 대사 검수 LineReview 가 이 id 로 저장)."""
+    """ASR 대사 [{id, start_sec, end_sec, language, text, ...}] 시작 시각 순. 컷 안의 lines(LoL) · line 자식(드라마)을 편다.
+    id 는 정수 (드라마 "line-3" → 3, 대사 검수 LineReview 가 이 id 로 저장).
+
+    analyzer.json 은 사람 검수를 적용한 결과다 (12-06, 드라마 3.6 · LoL 2.3). 검수 화면은 ASR 원래 대사 위에 검수(DB)를 얹으므로
+    여기서는 ASR 원래 값으로 되돌린다: 고친 대사는 asr 원래 문장·시간, 지운 대사는 header.review.removed_lines 에서 다시 넣고,
+    사람이 추가한 대사(source human)는 뺀다 (DB LineAdded 가 따로 나온다)."""
     out = []
+    raw_all = []
     for c in cuts(data):
         raw = c["fields"].get("lines")
         if raw is None:
             raw = [{"id": n["id"], **n["fields"]} for n in c.get("children") or [] if n.get("type") == "line"]
-        for ln in raw:
-            lid = ln["id"]
-            if isinstance(lid, str):
-                lid = num(lid)
-            rest = {k: v for k, v in ln.items() if k not in ("id", "from_sec", "to_sec")}
-            out.append({"id": lid, "start_sec": ln["from_sec"], "end_sec": ln["to_sec"], **rest})
+        raw_all += raw
+    raw_all += ((header(data).get("review") or {}).get("removed_lines") or [])
+    for ln in raw_all:
+        if ln.get("source") == "human":
+            continue
+        lid = ln["id"]
+        if isinstance(lid, str):
+            lid = num(lid)
+        orig = ln.get("asr") or {}
+        rest = {k: v for k, v in ln.items() if k not in ("id", "from_sec", "to_sec", "asr", "merged_into")}
+        if orig:
+            rest["text"] = orig["text"]
+        out.append({"id": lid, "start_sec": orig.get("from_sec", ln["from_sec"]), "end_sec": orig.get("to_sec", ln["to_sec"]), **rest})
     return sorted(out, key=lambda x: (x["start_sec"], x["id"]))
 
 

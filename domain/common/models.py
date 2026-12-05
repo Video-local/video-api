@@ -57,9 +57,9 @@ class LineReview(models.Model):
     - text: 사람이 고친 문장. 비어 있으면 ASR 원문 그대로 (안 고침). 번역할 때 ASR 원문 대신 쓴다
     - reviewed: 검수했는지 (화면의 O / X). verdict: 통과 pass · 불통 fail (12-04, 빈 값 = 미검수)
     - asr_text: 검수할 때의 ASR 원문. 지금 ASR 원문과 다르면 (asr 를 다시 돌림) 이 검수는 쓰지 않는다
-    - speaker: 사람이 정한 말한 사람 (드라마 인물 id char-<TMDB 배우 id>, 비면 안 정함). analyzer voice 단계 이름표로 넘긴다 (12-01)
+    - speaker: 사람이 정한 말한 사람 (드라마 인물 id char-<TMDB 배우 id>, 비면 안 정함). analyzer 에는 context.review 로 (12-06)
     - start_sec · end_sec: 사람이 고친 시간 (비면 ASR 시간 그대로, 12-04)
-    - removed: 지움 표시 (ASR 결과는 그대로, 화면에서 흐리게 · voice 이름표에서 빠짐, 12-04)
+    - removed: 지움 표시 (ASR 결과는 그대로, 화면에서 흐리게 · analyzer.json 에서 빠짐, 12-04)
     - merged_into: 앞 대사에 합쳐져 지워졌으면 그 대사 id (29번, 12-04)
     - pre_merge: 합칠 때 앞 대사의 원래 값 · 합친 순서 · 합친 뒤 값 {text, end_sec, speaker, seq, merged_text, merged_end, merged_speaker}.
       풀 때(30번) 앞 대사의 칸이 합친 뒤 값 그대로면 원래 값으로 되돌린다 (12-05)
@@ -94,7 +94,7 @@ class CutReview(models.Model):
     판정과 수정은 따로다 (통과인 채로 시각만 고칠 수 있다). 둘 다 없으면 행을 지운다.
     analyzer 결과와 따로 두어 분석을 다시 돌려도 남는다. 검수할 때의 원래 전환 시각·종류(start_sec·kind)를 같이 저장하고,
     segments 를 다시 돌려 같은 번호의 전환 시각(0.05초)이나 종류가 바뀌었으면 이 검수는 쓰지 않는다.
-    수정은 api 가 9번으로 context 를 다시 돌릴 때 analyzer 에 넘겨 숏폼에 반영된다 (domain/common/games/cuts.py job_fixes).
+    분석을 돌릴 때마다 검수 전체를 context.review 로 analyzer 에 넘긴다 (reviews.job_review, 12-06). analyzer 가 그것을 적용한 analyzer.json 을 뒤 단계가 읽는다.
     """
 
     class Verdict(models.TextChoices):
@@ -132,7 +132,7 @@ class CutAdded(models.Model):
 
 class LineAdded(models.Model):
     """ASR 가 놓친 대사를 사람이 추가한 것 (스펙 26~28번, 12-04). asr 결과와 따로 두어 다시 분석해도 남는다.
-    4번 /lines 에 id null · added_id 로 섞여 나오고, 말한 사람은 voice 이름표로도 넘긴다. 분석 결과 파일은 안 바꾼다."""
+    4번 /lines 에 id null · added_id 로 섞여 나온다. 분석할 때 context.review.added 로 넘겨 analyzer.json 에 들어간다 (12-06)."""
 
     video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name="lines_added")
     start_sec = models.FloatField()

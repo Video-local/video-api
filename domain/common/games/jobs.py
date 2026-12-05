@@ -4,7 +4,7 @@ import logging
 import time
 
 from core.exceptions import ApiError
-from domain.common.games import analyzer, cuts
+from domain.common.games import analyzer, reviews
 from domain.common.models import AnalyzeStatus, Video
 from domain.esport.models import LolGame, Player
 from domain.esport.lol.lck.teams_ko import TEAMS_KO
@@ -52,8 +52,8 @@ def start(v: Video, stages: list[str], params: dict | None = None) -> Video:
 
 
 def _lol_context(v: Video, stages: list[str]) -> tuple[list[str], dict]:
-    """LoL 요청 context {match, set, terms_extra, cut_fixes}. 경기·세트를 모르면 header 단계를 뺀다
-    (경기 정보는 analyzer 가 op.gg 에서 만든다)."""
+    """LoL 요청 context {match, set, terms_extra, review}. 경기·세트를 모르면 header 단계를 뺀다
+    (경기 정보는 analyzer 가 op.gg 에서 만든다). review 는 reviews.job_review."""
     lol, context = LolGame.of(v), {}
     if lol.opgg_match and lol.set_number:
         context.update(match=lol.opgg_match, set=lol.set_number)
@@ -63,15 +63,13 @@ def _lol_context(v: Video, stages: list[str]) -> tuple[list[str], dict]:
             raise ApiError("경기 정보(header)를 만들려면 영상에 op.gg 경기 번호와 세트가 있어야 합니다")
     if "asr" in stages:  # 받아쓰기 고유명사 교정에 선수·팀 이름 사전
         context["terms_extra"] = terms_extra()
-    if "context" in stages:  # 사람이 고친 컷(19~22번)으로 구간을 다시 나눈다 → shorts 에 반영
-        context["cut_fixes"] = cuts.job_fixes(v)
+    context["review"] = reviews.job_review(v)
     return stages, context
 
 
 def _drama_context(v: Video, stages: list[str]) -> tuple[list[str], dict]:
-    """드라마 요청 context {tmdb_query, episode, cut_fixes}. 작품·출연진·배우 사진·이름 교정은 analyzer 의 드라마 header 단계가
-    TMDB 로 만든다. 작품 이름을 모르면 header 단계를 뺀다 (얼굴 묶기·받아쓰기만).
-    highlights 를 돌리면 사람이 고친 컷(19~22번)을 같이 넘긴다 → 추천 장면 경계·analyzer.json 장면 (LoL 의 context 와 같은 역할)."""
+    """드라마 요청 context {tmdb_query, episode, review}. 작품·출연진·배우 사진·이름 교정은 analyzer 의 드라마 header 단계가
+    TMDB 로 만든다. 작품 이름을 모르면 header 단계를 뺀다 (얼굴 묶기·받아쓰기만). review 는 reviews.job_review."""
     ep = DramaEpisode.of(v)
     if ep.tmdb_query and ep.tmdb.get("query") != ep.tmdb_query and "header" not in stages:
         stages = ["header", *stages]  # 작품 이름이 바뀌었으면 출연진부터 다시 (안 그러면 예전 작품 배우 사진으로 맞춘다)
@@ -79,13 +77,7 @@ def _drama_context(v: Video, stages: list[str]) -> tuple[list[str], dict]:
         stages = [s for s in stages if s != "header"]
         if not stages:
             raise ApiError("드라마 헤더(header)를 만들려면 작품 이름(tmdb_query)이 있어야 합니다")
-    context = {"tmdb_query": ep.tmdb_query or None, "episode": ep.episode}
-    if "vlm" in stages or "highlights" in stages:  # 컷을 쓰는 단계 (컷 설명 · 추천 장면)
-        context["cut_fixes"] = cuts.job_fixes(v)
-    if "voice" in stages:  # 사람이 정한 말한 사람 → 목소리 묶음 이름표
-        from domain.common import bundle as _bundle
-        from domain.common.games import reviews
-        context["speaker_labels"] = reviews.speaker_labels(v, _bundle.lines(v.results))
+    context = {"tmdb_query": ep.tmdb_query or None, "episode": ep.episode, "review": reviews.job_review(v)}
     return stages, context
 
 

@@ -126,20 +126,19 @@ class CharactersTest(TestCase):
         self.assertIsNone(body["faces"][0]["samples"][0]["thumb_url"])
 
     def test_human_speaker_label(self):
-        """대사 검수에서 사람이 말한 사람을 정하면 저장하고, voice 를 돌릴 때 이름표 {start_sec, end_sec, speaker} 로 넘긴다."""
+        """대사 검수에서 사람이 말한 사람을 정하면 저장하고, 분석을 돌릴 때 context.review 대사 검수로 넘긴다 (12-06)."""
         v = bundles.save_drama("d3", "작품 3화", lines=[{"id": 1, "start_sec": 1.0, "end_sec": 2.0, "text": "안녕"}],
                                show=SHOW, cast=[{"tmdb_person_id": 7, "actor": "배우", "role": "스즈키"}], video={"video_name": "d3.mp4"})
         ok = self.client.post(f"/games/{v.id}/lines/1/review", {"speaker": "char-7"}, content_type="application/json")
         self.assertEqual(ok.json()["review"]["speaker"], "char-7")
         bad = self.client.post(f"/games/{v.id}/lines/1/review", {"speaker": "char-99"}, content_type="application/json")
         self.assertEqual(bad.status_code, 400)  # 이 영상 출연진이 아님
-        from domain.common import bundle
-        from domain.common.games import reviews
-        self.assertEqual(reviews.speaker_labels(v, bundle.lines(v.results)), [{"start_sec": 1.0, "end_sec": 2.0, "speaker": "char-7"}])
         with mock.patch("domain.common.sources.list_videos", return_value=[{"name": "d3.mp4", "selectable": True}]), \
              mock.patch("domain.common.games.analyzer.start_job", return_value={"status": "running"}) as start:
             self.client.post(f"/games/{v.id}/analyze", {"stages": ["voice"]}, content_type="application/json")
-        self.assertEqual(start.call_args.args[4]["speaker_labels"], [{"start_sec": 1.0, "end_sec": 2.0, "speaker": "char-7"}])
+        self.assertEqual(start.call_args.args[4]["review"]["lines"],
+                         [{"line_id": 1, "asr_text": "안녕", "text": None, "start_sec": None, "end_sec": None, "removed": False,
+                           "merged_into": None, "speaker": "char-7"}])
         cleared = self.client.post(f"/games/{v.id}/lines/1/review", {"speaker": ""}, content_type="application/json")
         self.assertIsNone(cleared.json()["review"]["speaker"])
 

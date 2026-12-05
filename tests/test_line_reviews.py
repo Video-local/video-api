@@ -26,6 +26,20 @@ class LineReviewTest(TestCase):
     def lines(self):
         return {x["id"]: x for x in self.client.get(f"/games/{self.v.id}/lines").json()}
 
+    def test_lines_are_asr_originals_of_reviewed_bundle(self):
+        """analyzer.json 은 검수를 적용한 결과 (12-06): 검수 화면 대사는 ASR 원래 값으로 (고친 문장·시간 → asr, 지운 대사 → header.review,
+        사람이 추가한 대사는 DB 에서만)."""
+        from domain.common import bundle
+
+        data = asr([{**LINES[0], "text": "캐리아 좋아요 티언 승리", "end_sec": 52.0,
+                     "asr": {"text": LINES[0]["text"], "from_sec": 10.0, "to_sec": 12.0}},
+                    {"id": -3, "start_sec": 60.0, "end_sec": 61.0, "language": None, "text": "추가", "source": "human", "added_id": 3}])
+        data["header"]["review"] = {"removed_lines": [{"id": 2, "from_sec": 50.0, "to_sec": 52.0, "language": "ko",
+                                                       "text": LINES[1]["text"], "merged_into": 1}]}
+        got = bundle.lines(data)
+        self.assertEqual([(x["id"], x["text"], x["start_sec"], x["end_sec"]) for x in got],
+                         [(1, LINES[0]["text"], 10.0, 12.0), (2, LINES[1]["text"], 50.0, 52.0)])
+
     def test_edit_and_mark(self):
         self.assertIsNone(self.lines()[1]["review"])
         r = self.post(1, {"text": " 케리아 좋아요 ", "verdict": "pass"}).json()
@@ -104,15 +118,14 @@ class LineAddedTest(TestCase):
         self.assertEqual(self.post(f"{self.url}/added/{a['added_id']}", {}).status_code, 400)
         self.assertEqual(self.post(f"{self.url}/added/{a['added_id']}", {"verdict": "ok"}).status_code, 400)
 
-    def test_speaker_goes_to_voice_labels(self):
-        from domain.common import bundle
+    def test_added_goes_to_job_review(self):
         from domain.common.games import reviews
         from domain.drama.models import Cast
 
         Cast.objects.create(game=self.v, tmdb_person_id=7, actor="배우", role="역")
-        self.post(self.url, {"start_sec": 30.0, "end_sec": 31.0, "text": "빠진 대사", "speaker": "char-7"})
-        labels = reviews.speaker_labels(self.v, bundle.lines(self.v.results))
-        self.assertEqual(labels, [{"start_sec": 30.0, "end_sec": 31.0, "speaker": "char-7"}])
+        a = self.post(self.url, {"start_sec": 30.0, "end_sec": 31.0, "text": "빠진 대사", "speaker": "char-7"}).json()
+        self.assertEqual(reviews.job_review(self.v)["added"],
+                         [{"added_id": a["added_id"], "start_sec": 30.0, "end_sec": 31.0, "text": "빠진 대사", "speaker": "char-7"}])
 
 
 class LineEditTest(TestCase):
@@ -263,13 +276,16 @@ class LineEditTest(TestCase):
         self.post("2/review", {"speaker": "char-7"})
         self.assertEqual(self.post("1/merge").json()["line"]["review"]["speaker"], "char-7")
 
-    def test_removed_and_moved_in_voice_labels(self):
-        from domain.common import bundle
+    def test_job_review_lines(self):
+        """분석 요청 context.review: 고친 시간 · 지움 · 합침 · 말한 사람을 ASR 원문과 같이 넘긴다. 판정만 한 대사는 뺀다."""
         from domain.common.games import reviews
         from domain.drama.models import Cast
 
         Cast.objects.create(game=self.v, tmdb_person_id=7, actor="배우", role="역")
         self.post("1/review", {"speaker": "char-7", "start_sec": 9.0})
-        self.post("2/review", {"speaker": "char-7", "removed": True})
-        labels = reviews.speaker_labels(self.v, bundle.lines(self.v.results))
-        self.assertEqual(labels, [{"start_sec": 9.0, "end_sec": 12.0, "speaker": "char-7"}])
+        self.post("2/review", {"verdict": "pass"})
+        self.post("1/merge")
+        rv = reviews.job_review(self.v)["lines"]
+        self.assertEqual([(x["line_id"], x["asr_text"], x["start_sec"], x["removed"], x["merged_into"], x["speaker"]) for x in rv],
+                         [(1, LINES[0]["text"], 9.0, False, None, "char-7"), (2, LINES[1]["text"], None, True, 1, None)])
+        self.assertEqual(rv[0]["end_sec"], 52.0)  # 합친 끝

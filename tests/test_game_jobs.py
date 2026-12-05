@@ -78,12 +78,12 @@ class GameJobTest(TestCase):
         r = self.client.post(f"/games/{v.id}/analyze", {"stages": ["context", "shorts"]}, content_type="application/json")
         self.assertEqual(r.status_code, 202)
         context = self.mocks[1].call_args.args[4]
-        self.assertEqual(context["cut_fixes"], [
+        self.assertEqual(context["review"]["cut_fixes"], [
             {"transition_id": 1, "orig_start_sec": 10.0, "orig_kind": "cut", "start_sec": 10.5, "end_sec": 10.5, "kind": "cut"},
             {"transition_id": None, "start_sec": 30.0, "end_sec": 30.0, "kind": "cut"}])
 
     def test_drama_highlights_gets_cut_fixes(self):
-        """드라마도 고친 컷을 넘긴다: highlights 를 돌릴 때 (LoL 은 context)."""
+        """드라마도 고친 컷을 넘긴다. 12-06 부터 어떤 단계를 돌려도 검수 전체(review)를 넘긴다: analyzer.json 을 매번 다시 만들므로."""
         from domain.common.models import CutReview
         seg = [{"id": 1, "start_sec": 10.0, "end_sec": 10.0, "kind": "cut"}]
         v = bundles.save_drama("game_1080", "t", transitions=seg, video={"video_name": "game_1080.mp4"})
@@ -92,10 +92,10 @@ class GameJobTest(TestCase):
         r = self.client.post(f"/games/{v.id}/analyze", {"stages": ["highlights"]}, content_type="application/json")
         self.assertEqual(r.status_code, 202)
         context = self.mocks[1].call_args.args[4]
-        self.assertEqual(context["cut_fixes"], [{"transition_id": 1, "orig_start_sec": 10.0, "orig_kind": "cut", "removed": True}])
+        self.assertEqual(context["review"]["cut_fixes"], [{"transition_id": 1, "orig_start_sec": 10.0, "orig_kind": "cut", "removed": True}])
         Video.objects.filter(pk=v.pk).update(analyze_status="done")
         self.client.post(f"/games/{v.id}/analyze", {"stages": ["asr"]}, content_type="application/json")
-        self.assertNotIn("cut_fixes", self.mocks[1].call_args.args[4])  # highlights 를 안 돌리면 안 넘김
+        self.assertEqual(len(self.mocks[1].call_args.args[4]["review"]["cut_fixes"]), 1)  # asr 만 돌려도 넘김 (analyzer.json 은 늘 검수 반영)
 
     def test_create_start_and_finish(self):
         r = self.client.post("/games", {"video": "game_1080.mp4", "title": "테스트", "language": "ko"},
@@ -176,7 +176,7 @@ class GenreJobTest(TestCase):
         args = start.call_args.args
         self.assertEqual(args[2], drama_stages)
         # 드라마 요청: 작품 이름·회차만. 출연진·배우 사진·이름 교정·장면 나누기 설정은 analyzer 가 장르로 정한다
-        self.assertEqual((args[3], args[4]), ("drama", {"tmdb_query": "작품", "episode": 1, "cut_fixes": [], "speaker_labels": []}))
+        self.assertEqual((args[3], args[4]), ("drama", {"tmdb_query": "작품", "episode": 1, "review": {"cut_fixes": [], "lines": [], "added": []}}))
         v = Video.objects.get()
         v.analyze_status = "done"
         v.save()
@@ -194,7 +194,7 @@ class GenreJobTest(TestCase):
         self.assertEqual(self.post(genre="drama", episode=2).status_code, 201)
         args = start.call_args.args
         self.assertEqual(args[2], ["preprocess", "segments", "asr", "subtitles", "characters", "voice", "vlm", "highlights"])  # 작품 이름을 모르면 header 는 뺀다
-        self.assertEqual(args[4], {"tmdb_query": None, "episode": 2, "cut_fixes": [], "speaker_labels": []})
+        self.assertEqual(args[4], {"tmdb_query": None, "episode": 2, "review": {"cut_fixes": [], "lines": [], "added": []}})
 
     def test_title_change_adds_header(self):  # 코드 리뷰 7번
         from domain.drama.models import DramaEpisode

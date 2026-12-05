@@ -33,14 +33,20 @@ def shown_text(line: dict, r: LineReview | None) -> str:
     return sub if sub and line.get("language") not in (None, "ko") else line["text"]
 
 
-def speaker_labels(v: Video, lines: list[dict]) -> list[dict]:
-    """사람이 정한 말한 사람 → analyzer voice 단계 이름표 [{start_sec, end_sec, speaker}] (asr 원문이 그대로인 대사만
-    + 사람이 추가한 대사, 12-04)."""
-    by = {line["id"]: line for line in lines}
-    out = [dict(zip(("start_sec", "end_sec"), span(by[i], r)), speaker=r.speaker)
-           for i, r in current(v, lines).items() if r.speaker and not r.removed and i in by]
-    out += [{"start_sec": a.start_sec, "end_sec": a.end_sec, "speaker": a.speaker} for a in v.lines_added.exclude(speaker="")]
-    return sorted(out, key=lambda x: x["start_sec"])
+def job_review(v: Video) -> dict:
+    """analyzer 요청 context.review: 지금 사람 검수 전체 (analyzer pipeline/review.py 형식, 12-06).
+    analyzer 가 analyzer.json 을 만들 때 한 번에 적용하고 뒤 단계(vlm · voice · highlights · context · shorts)가 그것을 읽는다.
+    대사 검수는 ASR 원문(asr_text)과 같이 보내 analyzer 가 원문이 바뀐 대사(asr 다시 실행)의 수정은 건너뛴다.
+    판정(verdict)만 한 검수는 analyzer 가 쓰지 않아 뺀다."""
+    from domain.common.games import cuts
+
+    lines = [{"line_id": r.line_id, "asr_text": r.asr_text, "text": r.text or None, "start_sec": r.start_sec,
+              "end_sec": r.end_sec, "removed": r.removed, "merged_into": r.merged_into, "speaker": r.speaker or None}
+             for r in v.reviews.order_by("line_id")
+             if r.text or r.start_sec is not None or r.end_sec is not None or r.removed or r.speaker]
+    added = [{"added_id": a.id, "start_sec": a.start_sec, "end_sec": a.end_sec, "text": a.text, "speaker": a.speaker or None}
+             for a in v.lines_added.all()]
+    return {"cut_fixes": cuts.job_fixes(v), "lines": lines, "added": added}
 
 
 def added_json(a) -> dict:

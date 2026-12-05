@@ -1,5 +1,5 @@
 """장면 전환 사람 검수 (CutReview · CutAdded): 컷 탭에서 전환마다 통과·불통과 수정을 저장하고, 놓친 전환을 추가한다
-(스펙 19~22번). 수정과 추가는 9번으로 context 를 다시 돌릴 때 analyzer 에 넘겨 숏폼에 반영한다 (job_fixes)."""
+(스펙 19~22번). 수정과 추가는 분석을 돌릴 때마다 context.review.cut_fixes 로 analyzer 에 넘긴다 (job_fixes, reviews.job_review)."""
 
 from core.exceptions import ApiError
 from domain.common import bundle
@@ -110,7 +110,7 @@ def occupied(v: Video, trans: list[dict], start: float, end: float, exclude: int
 
 
 def job_fixes(v: Video) -> list[dict]:
-    """analyzer context.cut_fixes: 지금 segments 와 맞는 수정 + 추가한 전환 (pipeline/game/cut_fixes.py 형식)."""
+    """analyzer context.review.cut_fixes: 지금 segments 와 맞는 수정 + 추가한 전환 (pipeline/game/cut_fixes.py 형식)."""
     out = []
     for r in current(v, transitions(v)).values():
         f = fix_of(r)
