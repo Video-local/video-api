@@ -112,3 +112,51 @@ class LineAddedTest(TestCase):
         self.post(self.url, {"start_sec": 30.0, "end_sec": 31.0, "text": "빠진 대사", "speaker": "char-7"})
         labels = reviews.speaker_labels(self.v, bundle.lines(self.v.results))
         self.assertEqual(labels, [{"start_sec": 30.0, "end_sec": 31.0, "speaker": "char-7"}])
+
+
+class LineEditTest(TestCase):
+    """대사 시간 고치기 · 지움 표시 (13번) · 다음 대사와 합치기 (29번), 12-04. ASR 결과는 그대로."""
+
+    def setUp(self):
+        self.v = Video.objects.create(title="t", work_name="game_1080", video_name="game_1080.mp4",
+                                      analyze_status="done", results=asr(LINES))
+
+    def post(self, url, body=None):
+        return self.client.post(f"/games/{self.v.id}/lines/{url}", body or {}, content_type="application/json")
+
+    def lines(self):
+        return {x["id"]: x for x in self.client.get(f"/games/{self.v.id}/lines").json()}
+
+    def test_time_and_remove(self):
+        r = self.post("1/review", {"start_sec": 9.5, "end_sec": 12.5}).json()["review"]
+        self.assertEqual((r["start_sec"], r["end_sec"], r["removed"]), (9.5, 12.5, False))
+        self.assertEqual(self.lines()[1]["start_sec"], 10.0)  # ASR 시간은 그대로
+        self.assertEqual(self.post("1/review", {"end_sec": 9.0}).status_code, 400)  # 끝이 시작보다 앞
+        self.assertIsNone(self.post("1/review", {"start_sec": None}).json()["review"]["start_sec"])  # null 이면 되돌림
+        self.assertTrue(self.post("2/review", {"removed": True}).json()["review"]["removed"])
+        self.assertTrue(self.lines()[2]["review"]["removed"])
+        self.assertEqual(self.post("2/review", {"removed": "yes"}).status_code, 400)
+
+    def test_merge(self):
+        self.post("1/review", {"text": "케리아 좋아요"})
+        r = self.post("1/merge")
+        self.assertEqual(r.status_code, 200)
+        a, b = r.json()["line"]["review"], r.json()["merged"]["review"]
+        self.assertEqual((a["text"], a["end_sec"]), ("케리아 좋아요 티언 승리", 52.0))
+        self.assertEqual((r.json()["merged"]["id"], b["removed"], b["merged_into"]), (2, True, 1))
+        self.assertEqual(self.post("1/merge").status_code, 400)  # 다음 대사가 없음 (2번은 지움)
+        self.assertEqual(self.post("2/merge").status_code, 400)  # 지운 대사
+        self.assertEqual(self.post("9/merge").status_code, 404)
+        b = self.post("2/review", {"removed": False}).json()["review"]  # 되살리면 합친 기록도 지움
+        self.assertEqual((b["removed"], b["merged_into"]), (False, None))
+
+    def test_removed_and_moved_in_voice_labels(self):
+        from domain.common import bundle
+        from domain.common.games import reviews
+        from domain.drama.models import Cast
+
+        Cast.objects.create(game=self.v, tmdb_person_id=7, actor="배우", role="역")
+        self.post("1/review", {"speaker": "char-7", "start_sec": 9.0})
+        self.post("2/review", {"speaker": "char-7", "removed": True})
+        labels = reviews.speaker_labels(self.v, bundle.lines(self.v.results))
+        self.assertEqual(labels, [{"start_sec": 9.0, "end_sec": 12.0, "speaker": "char-7"}])

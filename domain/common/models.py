@@ -58,6 +58,9 @@ class LineReview(models.Model):
     - reviewed: 검수했는지 (화면의 O / X). verdict: 통과 pass · 불통 fail (12-04, 빈 값 = 미검수)
     - asr_text: 검수할 때의 ASR 원문. 지금 ASR 원문과 다르면 (asr 를 다시 돌림) 이 검수는 쓰지 않는다
     - speaker: 사람이 정한 말한 사람 (드라마 인물 id char-<TMDB 배우 id>, 비면 안 정함). analyzer voice 단계 이름표로 넘긴다 (12-01)
+    - start_sec · end_sec: 사람이 고친 시간 (비면 ASR 시간 그대로, 12-04)
+    - removed: 지움 표시 (ASR 결과는 그대로, 화면에서 흐리게 · voice 이름표에서 빠짐, 12-04)
+    - merged_into: 앞 대사에 합쳐져 지워졌으면 그 대사 id (29번, 12-04)
     """
 
     video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name="reviews")
@@ -68,6 +71,10 @@ class LineReview(models.Model):
     # 통과·불통 (12-04, 컷 검수와 같은 방식). reviewed 는 판정이 있으면 True (예전 O 는 통과로 본다)
     verdict = models.CharField(max_length=4, blank=True, default="")
     speaker = models.CharField(max_length=40, blank=True)
+    start_sec = models.FloatField(null=True, blank=True)
+    end_sec = models.FloatField(null=True, blank=True)
+    removed = models.BooleanField(default=False)
+    merged_into = models.PositiveIntegerField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
