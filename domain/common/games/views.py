@@ -28,10 +28,10 @@ def _done(v: Video) -> set[str]:
 
 
 def _lines(v: Video) -> list[dict]:
-    """analyzer.json 의 대사 (asr 단계가 없으면 404)."""
+    """ASR 원래 대사 (asr 단계가 없으면 404): 원본 analyzer.json 의 대사 (Video.original_lines, 없으면 results 의 대사)."""
     if "asr" not in _done(v):
         raise Http404("대사 분석 결과가 없습니다")
-    return bundle.lines(v.results)
+    return v.original_lines or bundle.lines(v.results)
 
 
 def _teams(v: Video):

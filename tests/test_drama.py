@@ -219,7 +219,7 @@ class HighlightsTest(TestCase):
     """14번 /events 드라마: highlights.json → DramaEpisode.highlights → 추천 장면 (events 는 빈 목록)."""
 
     def test_scenes(self):
-        hl = [{"id": "hl-2", "rank": 2, "start_sec": 50.0, "end_sec": 80.0, "duration_sec": 30.0, "line_ids": ["line-005", "line-009"],
+        hl = [{"id": "hl-2", "rank": 2, "start_sec": 50.0, "end_sec": 80.0, "duration_sec": 30.0, "line_ids": ["line-005", "added-003"],
                "cuts": ["cut-007"], "characters": [], "title": "둘째", "titles": ["둘째"], "reason": "r2", "source": "llm", "warnings": []},
               {"id": "hl-1", "rank": 1, "start_sec": 0.0, "end_sec": 20.0, "duration_sec": 20.0, "line_ids": ["line-001", "line-003"],
                "cuts": ["cut-001", "cut-002"], "characters": ["char-1", "char-9"], "title": "첫 만남", "titles": ["첫 만남", "인사"],
@@ -229,7 +229,9 @@ class HighlightsTest(TestCase):
         self.assertEqual(body["events"], [])
         s1 = body["scenes"][0]
         self.assertEqual((s1["id"], s1["title"], s1["clip"], s1["events"]), ("hl-1", "첫 만남", {"start_sec": 0.0, "end_sec": 20.0}, []))
-        self.assertEqual(s1["line_ids"], [1, 3])  # 대사 검수와 같은 정수 번호
+        self.assertEqual((s1["line_ids"], s1["added_ids"]), ([1, 3], [None, None]))  # 대사 검수와 같은 정수 번호
+        s2 = body["scenes"][1]
+        self.assertEqual((s2["line_ids"], s2["added_ids"]), ([5, None], [None, 3]))  # 사람이 추가한 대사는 ASR 3번이 아님
         self.assertEqual(s1["characters"], [{"id": "char-1", "actor": "배우1", "role": "주인공"}])  # 모르는 char-9 는 빠짐
         self.assertEqual([s["rank"] for s in body["scenes"]], [1, 2])
 

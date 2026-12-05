@@ -2,6 +2,8 @@
 
 어디서 읽는지는 Source: StoredSource(work_name) 가 MinIO raw/<영상>/manifest.json 으로 가장 최근 실행(4자리 해시 폴더)의
 analyzer.json(bundle_key)과 옆 파일 폴더(raw_prefix)를 찾는다. 다시 분석하면 새 실행 폴더라 예전 실행은 그대로 남는다 (12-04).
+사람 검수가 있으면 analyzer 가 원본 analyzer.json 은 그대로 두고 적용본 analyzer_fix.json(fix_key)을 같은 폴더에 올린다 (12-06):
+api 는 적용본이 있으면 그것, 없으면 원본을 읽는다 (대사 검수 화면은 lines() 가 ASR 원래 대사로 되돌려 읽음).
 LocalSource(폴더) 는 테스트·옛 폴더용 (같은 이름의 파일).
 
 Video.results 에 analyzer.json 을 통째로 두고, 엔드포인트는 여기 함수로 꺼낸다.
@@ -12,6 +14,8 @@ Video.results 에 analyzer.json 을 통째로 두고, 엔드포인트는 여기 
 import json
 from pathlib import Path
 
+FIX_FILE = "analyzer_fix.json"  # analyzer 가 사람 검수를 적용해 원본 analyzer.json 옆에 쓰는 것 (12-06)
+ORIGINAL = "analyzer_original"  # Source.json 이름: 적용본이 있을 때의 원본 analyzer.json (read_original)
 SUPPORTED = {"lol": 2, "drama": 3}  # 장르 정의를 못 읽을 때 쓰는 값. 기준은 장르 정의 schema_major (analyzer genres.py)
 
 
@@ -27,6 +31,12 @@ class LocalSource:
 
     def json(self, name: str) -> dict | None:
         path = self.folder / f"{name}.json"
+        if name == "analyzer" and (self.folder / FIX_FILE).exists():
+            path = self.folder / FIX_FILE  # 사람 검수 적용본이 있으면 그것
+        elif name == ORIGINAL:
+            if not (self.folder / FIX_FILE).exists():
+                return None  # 적용본이 없으면 analyzer 가 곧 원본
+            path = self.folder / "analyzer.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
     def face_key(self, thumb_path: str) -> str | None:
@@ -35,7 +45,8 @@ class LocalSource:
 
 class StoredSource:
     """MinIO 에서 읽는다 (analyzer pipeline/store.py 가 올린 것).
-    raw/<영상>/manifest.json → 가장 최근 실행의 bundle_key(analyzer.json) · raw_prefix(raw/<영상>/<실행>/, 옆 파일·얼굴)."""
+    raw/<영상>/manifest.json → 가장 최근 실행의 fix_key(analyzer_fix.json, 사람 검수 적용본, 없으면 bundle_key 원본 analyzer.json)
+    · raw_prefix(raw/<영상>/<실행>/, 옆 파일·얼굴)."""
 
     def __init__(self, work_name: str):
         from config import storage
@@ -46,7 +57,10 @@ class StoredSource:
 
     def json(self, name: str) -> dict | None:
         if name == "analyzer":
-            key = self.manifest.get("bundle_key")
+            key = self.manifest.get("fix_key") or self.manifest.get("bundle_key")
+            return self.storage.get_json(key) if key else None
+        if name == ORIGINAL:  # 적용본이 있을 때만 원본을 따로 (없으면 analyzer 가 곧 원본)
+            key = self.manifest.get("bundle_key") if self.manifest.get("fix_key") else None
             return self.storage.get_json(key) if key else None
         return self.storage.get_json(f"{self.prefix}{name}.json")
 
@@ -102,12 +116,24 @@ def check(data: dict) -> dict:
 
 
 def read(src) -> dict | None:
-    """최종 analyzer.json. 없으면 None. src: StoredSource · LocalSource · 폴더 경로.
+    """최종 analyzer 결과: 사람 검수 적용본 analyzer_fix.json 이 있으면 그것, 없으면 원본 analyzer.json. 둘 다 없으면 None.
+    src: StoredSource · LocalSource · 폴더 경로.
 
     Raises:
         UnsupportedBundle: 옛 형식 (check).
     """
     data = source(src).json("analyzer")
+    return check(data) if data is not None else None
+
+
+def read_original(src) -> dict | None:
+    """사람 검수 적용본(analyzer_fix.json)이 있을 때 그 옆 원본 analyzer.json. 적용본이 없으면 None (read 가 곧 원본).
+    대사 검수 화면은 원본 대사(지운 대사의 자막 · 말한 사람 등 화면 정보 포함)를 쓴다 (Video.original_lines).
+
+    Raises:
+        UnsupportedBundle: 옛 형식 (check).
+    """
+    data = source(src).json(ORIGINAL)
     return check(data) if data is not None else None
 
 
@@ -163,8 +189,8 @@ def lines(data: dict | None) -> list[dict]:
     """ASR 대사 [{id, start_sec, end_sec, language, text, ...}] 시작 시각 순. 컷 안의 lines(LoL) · line 자식(드라마)을 편다.
     id 는 정수 (드라마 "line-3" → 3, 대사 검수 LineReview 가 이 id 로 저장).
 
-    analyzer.json 은 사람 검수를 적용한 결과다 (12-06, 드라마 3.6 · LoL 2.3). 검수 화면은 ASR 원래 대사 위에 검수(DB)를 얹으므로
-    여기서는 ASR 원래 값으로 되돌린다: 고친 대사는 asr 원래 문장·시간, 지운 대사는 header.review.removed_lines 에서 다시 넣고,
+    읽는 것은 analyzer_fix.json(사람 검수 적용본, 12-06 드라마 3.6 · LoL 2.3)일 수 있다. 검수 화면은 ASR 원래 대사 위에
+    검수(DB)를 얹으므로 여기서는 ASR 원래 값으로 되돌린다 (원본 analyzer.json 이면 그대로): 고친 대사는 asr 원래 문장·시간, 지운 대사는 header.review.removed_lines 에서 다시 넣고,
     사람이 추가한 대사(source human)는 뺀다 (DB LineAdded 가 따로 나온다)."""
     out = []
     raw_all = []

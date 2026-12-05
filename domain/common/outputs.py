@@ -32,7 +32,8 @@ def save_video(out, work_name: str, title: str, lang: str, lol: dict | None = No
     """out(StoredSource, 테스트는 폴더)의 analyzer.json (+ 옆 파일)을 읽어 저장한다 (같은 work_name 은 덮어씀). extra 는 Video 필드 (video_name 등),
     lol 은 LoL 경기 정보 (opgg_match·set_number).
 
-    - Video.results = analyzer.json 통째로, run_log = 단계 상태(runlog), transitions = 원래 장면 전환(컷 검수)
+    - Video.results = analyzer.json 통째로 (사람 검수 적용본 analyzer_fix.json 이 있으면 그것),
+      original_lines = 적용본이 있을 때 원본 analyzer.json 의 대사 (대사 검수 화면, 없으면 [] → results 대사), run_log = 단계 상태(runlog), transitions = 원래 장면 전환(컷 검수)
     - LoL: header.context(op.gg 경기 정보) → esport.LolGame.header (op.gg 에서 못 받았으면 비어 있어 이전 헤더를 둔다),
       단계 상태 · 전환은 analyzer.json header 에서
     - 드라마 (3.5.0): show.json → drama.Cast · DramaEpisode.tmdb (drama.cast.sync_cast), faces.json → DramaEpisode.faces
@@ -48,6 +49,7 @@ def save_video(out, work_name: str, title: str, lang: str, lol: dict | None = No
 
     out = bundle.source(out)
     data = bundle.read(out) or {}
+    original = bundle.read_original(out)
     h = data.get("header") or {}
     got = bundle.genre_of(data)
     # 드라마 옆 파일. 없는 파일은 None 으로 두고 그 칸은 건드리지 않는다: 옛 결과(3.4.0 이하)나 옆 파일이 없는 폴더를
@@ -71,6 +73,7 @@ def save_video(out, work_name: str, title: str, lang: str, lol: dict | None = No
         work_name=work_name,
         defaults={"title": title, "language": lang, "genre": genre, "duration": bundle.duration(data),
                   "run_log": run_log, "transitions": transitions, "results": data,
+                  "original_lines": bundle.lines(original) if original else [],
                   "analyze_status": AnalyzeStatus.DONE if data else AnalyzeStatus.PENDING,
                   **({"scene_index": scene_index} if scene_index is not None else {}),
                   **{k: v for k, v in extra.items() if k != "genre"}})  # 장르: 준 값 > 원래 장르 > analyzer.json 장르

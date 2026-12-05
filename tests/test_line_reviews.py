@@ -11,6 +11,11 @@ LINES = [
 ]
 
 
+def bundle_lines(data):
+    from domain.common import bundle
+    return bundle.lines(data)
+
+
 def asr(lines):
     return bundles.lol(lines=lines)
 
@@ -39,6 +44,52 @@ class LineReviewTest(TestCase):
         got = bundle.lines(data)
         self.assertEqual([(x["id"], x["text"], x["start_sec"], x["end_sec"]) for x in got],
                          [(1, LINES[0]["text"], 10.0, 12.0), (2, LINES[1]["text"], 50.0, 52.0)])
+
+    def test_reads_fix_file_first(self):
+        """원본 analyzer.json 은 그대로, 사람 검수 적용본 analyzer_fix.json(MinIO fix_key)이 있으면 그것을 읽는다."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from domain.common import bundle
+
+        orig, fix = asr(LINES), asr(LINES[:1])
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "analyzer.json").write_text(json.dumps(orig))
+            only_orig = bundle.read(tmp)
+            (Path(tmp) / "analyzer_fix.json").write_text(json.dumps(fix))
+            with_fix = bundle.read(tmp)
+        self.assertEqual((len(bundle.lines(only_orig)), len(bundle.lines(with_fix))), (2, 1))
+
+        class Storage:
+            def __init__(self, objs):
+                self.objs = objs
+
+            def get_json(self, key):
+                return self.objs.get(key)
+        src = bundle.StoredSource.__new__(bundle.StoredSource)
+        src.storage = Storage({"a/analyzer.json": orig, "a/analyzer_fix.json": fix})
+        src.manifest = {"bundle_key": "a/analyzer.json", "fix_key": "a/analyzer_fix.json"}
+        self.assertEqual(src.json("analyzer"), fix)
+        src.manifest = {"bundle_key": "a/analyzer.json", "fix_key": None}
+        self.assertEqual(src.json("analyzer"), orig)
+
+    def test_review_screen_reads_original_lines(self):
+        """적용본(analyzer_fix.json)이 있으면 Video.original_lines 에 원본 대사(지운 대사의 화면 정보 포함)를 두고 4번이 그것을 쓴다."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from domain.common.outputs import save_video
+
+        orig = asr([{**LINES[0]}, {**LINES[1], "subtitle": {"text": "자막", "score": 0.9}}])
+        fix = asr(LINES[:1])  # 적용본에서는 2번을 지움
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "analyzer.json").write_text(json.dumps(orig))
+            (Path(tmp) / "analyzer_fix.json").write_text(json.dumps(fix))
+            v = save_video(Path(tmp), "fixrun", "t", "ko", video_name="fixrun.mp4")
+        self.assertEqual(len(bundle_lines(v.results)), 1)            # 숏폼 등은 적용본
+        self.assertEqual([x["id"] for x in v.original_lines], [1, 2])  # 검수 화면은 원본
+        got = {x["id"]: x for x in self.client.get(f"/games/{v.id}/lines").json()}
+        self.assertEqual(got[2]["subtitle"], "자막")  # 지운 대사도 화면 자막이 남음
 
     def test_edit_and_mark(self):
         self.assertIsNone(self.lines()[1]["review"])
