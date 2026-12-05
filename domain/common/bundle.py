@@ -2,8 +2,9 @@
 
 어디서 읽는지는 Source: StoredSource(work_name) 가 MinIO raw/<영상>/manifest.json 으로 가장 최근 실행(4자리 해시 폴더)의
 analyzer.json(bundle_key)과 옆 파일 폴더(raw_prefix)를 찾는다. 다시 분석하면 새 실행 폴더라 예전 실행은 그대로 남는다 (12-04).
-사람 검수가 있으면 analyzer 가 원본 analyzer.json 은 그대로 두고 적용본 analyzer_fix.json(fix_key)을 같은 폴더에 올린다 (12-06):
-api 는 적용본이 있으면 그것, 없으면 원본을 읽는다 (대사 검수 화면은 lines() 가 ASR 원래 대사로 되돌려 읽음).
+analyzer 는 원본 analyzer.json 은 그대로 두고 사람 검수를 적용한 analyzer_fix.json(fix_key)을 같은 폴더에 늘 올린다 (12-06,
+검수가 없으면 원본과 같은 내용). api 는 적용본만 읽는다: 원본은 보존용이고 대사 검수 화면의 원래 대사(read_original)에만 쓴다.
+검수를 고치면 analyzer 가 적용본만 다시 만든다 (games/fix.py). 적용본이 없는 예전 실행은 rebuild_fix 명령으로 만든다.
 LocalSource(폴더) 는 테스트·옛 폴더용 (같은 이름의 파일).
 
 Video.results 에 analyzer.json 을 통째로 두고, 엔드포인트는 여기 함수로 꺼낸다.
@@ -45,7 +46,7 @@ class LocalSource:
 
 class StoredSource:
     """MinIO 에서 읽는다 (analyzer pipeline/store.py 가 올린 것).
-    raw/<영상>/manifest.json → 가장 최근 실행의 fix_key(analyzer_fix.json, 사람 검수 적용본, 없으면 bundle_key 원본 analyzer.json)
+    raw/<영상>/manifest.json → 가장 최근 실행의 fix_key(analyzer_fix.json, 사람 검수 적용본) · bundle_key(원본 analyzer.json)
     · raw_prefix(raw/<영상>/<실행>/, 옆 파일·얼굴)."""
 
     def __init__(self, work_name: str):
@@ -56,11 +57,14 @@ class StoredSource:
         self.prefix = self.manifest.get("raw_prefix") or f"raw/{work_name}/"  # 실행 폴더가 없던 옛 manifest 는 영상 폴더
 
     def json(self, name: str) -> dict | None:
-        if name == "analyzer":
-            key = self.manifest.get("fix_key") or self.manifest.get("bundle_key")
+        if name == "analyzer":  # 적용본만 (12-06). 원본만 있는 예전 실행은 MissingFix
+            key = self.manifest.get("fix_key")
+            if not key and self.manifest.get("bundle_key"):
+                raise MissingFix(f"검수 적용본(analyzer_fix.json)이 없는 예전 결과입니다. "
+                                 f"python manage.py rebuild_fix {self.manifest.get('work_name') or '<영상>'} 로 만들어 주세요")
             return self.storage.get_json(key) if key else None
-        if name == ORIGINAL:  # 적용본이 있을 때만 원본을 따로 (없으면 analyzer 가 곧 원본)
-            key = self.manifest.get("bundle_key") if self.manifest.get("fix_key") else None
+        if name == ORIGINAL:
+            key = self.manifest.get("bundle_key")
             return self.storage.get_json(key) if key else None
         return self.storage.get_json(f"{self.prefix}{name}.json")
 
@@ -74,6 +78,10 @@ def source(src) -> "LocalSource | StoredSource":
 
 class UnsupportedBundle(ValueError):
     """옛 형식이거나 모르는 장르의 analyzer.json."""
+
+
+class MissingFix(UnsupportedBundle):
+    """원본 analyzer.json 만 있고 검수 적용본 analyzer_fix.json 이 없는 예전 실행 (rebuild_fix 로 만든다)."""
 
 
 def major(version) -> int | None:
@@ -116,18 +124,18 @@ def check(data: dict) -> dict:
 
 
 def read(src) -> dict | None:
-    """최종 analyzer 결과: 사람 검수 적용본 analyzer_fix.json 이 있으면 그것, 없으면 원본 analyzer.json. 둘 다 없으면 None.
-    src: StoredSource · LocalSource · 폴더 경로.
+    """최종 analyzer 결과 = 사람 검수 적용본 analyzer_fix.json. 없으면 None.
+    src: StoredSource · LocalSource(테스트 · 옛 폴더: 적용본이 없으면 analyzer.json) · 폴더 경로.
 
     Raises:
-        UnsupportedBundle: 옛 형식 (check).
+        UnsupportedBundle: 옛 형식 (check). MissingFix: 저장소에 원본만 있는 예전 실행.
     """
     data = source(src).json("analyzer")
     return check(data) if data is not None else None
 
 
 def read_original(src) -> dict | None:
-    """사람 검수 적용본(analyzer_fix.json)이 있을 때 그 옆 원본 analyzer.json. 적용본이 없으면 None (read 가 곧 원본).
+    """적용본 옆 원본 analyzer.json (LocalSource 는 적용본이 없으면 None: read 가 곧 원본).
     대사 검수 화면은 원본 대사(지운 대사의 자막 · 말한 사람 등 화면 정보 포함)를 쓴다 (Video.original_lines).
 
     Raises:

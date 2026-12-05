@@ -34,9 +34,12 @@ class StoredSourceTest(SimpleTestCase):
         """manifest 의 가장 최근 실행 폴더에서 analyzer.json · 옆 파일 · 얼굴을 읽는다 (12-04)."""
         from unittest import mock
 
-        files = {"raw/ep/manifest.json": {"run": "b2c3", "bundle_key": "d/ep/b2c3/analyzer.json", "raw_prefix": "raw/ep/b2c3/"},
-                 "d/ep/b2c3/analyzer.json": {"v": 2}, "raw/ep/b2c3/cuts.json": {"v": 2}, "raw/ep/a1f0/cuts.json": {"v": 1}}
+        files = {"raw/ep/manifest.json": {"run": "b2c3", "bundle_key": "d/ep/b2c3/analyzer.json", "fix_key": "d/ep/b2c3/analyzer_fix.json",
+                                          "raw_prefix": "raw/ep/b2c3/"},
+                 "d/ep/b2c3/analyzer.json": {"v": 2}, "d/ep/b2c3/analyzer_fix.json": {"v": 2, "fix": True},
+                 "raw/ep/b2c3/cuts.json": {"v": 2}, "raw/ep/a1f0/cuts.json": {"v": 1}}
         with mock.patch("config.storage.get_json", side_effect=files.get):
             src = bundle.StoredSource("ep")
-            self.assertEqual((src.json("analyzer"), src.json("cuts")), ({"v": 2}, {"v": 2}))
+            self.assertEqual((src.json("analyzer"), src.json("cuts")), ({"v": 2, "fix": True}, {"v": 2}))
+            self.assertEqual(src.json(bundle.ORIGINAL), {"v": 2})  # 원본은 보존용 (대사 검수 화면)
             self.assertEqual(src.face_key("faces/F1/1.0.jpg"), "raw/ep/b2c3/faces/F1/1.0.jpg")

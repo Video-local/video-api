@@ -8,7 +8,7 @@ from rest_framework.response import Response
 
 from core.exceptions import ApiError, get_or_404
 from domain.common import bundle, genres, runlog, sources
-from domain.common.games import analyzer, cuts, jobs, reviews
+from domain.common.games import analyzer, cuts, fix, jobs, reviews
 from domain.drama.models import DramaEpisode
 from domain.esport.models import LolGame
 from domain.common.models import CutAdded, CutReview, LineAdded, Video, LineReview
@@ -344,6 +344,7 @@ def _line_add(request, pk: int):
     if speaker:
         _speaker_ok(v, speaker)
     a = LineAdded.objects.create(video=v, speaker=speaker, **fields)
+    fix.schedule(v)
     return Response(reviews.added_json(a), status=201)
 
 
@@ -363,6 +364,7 @@ def game_line_added(request, pk: int, added_id: int):
     for k, x in fields.items():
         setattr(a, k, x)
     a.save()
+    fix.schedule(v)
     return Response(reviews.added_json(a))
 
 
@@ -374,6 +376,7 @@ def game_line_added_remove(request, pk: int, added_id: int):
     if a is None:
         raise Http404("추가한 대사를 찾을 수 없습니다")
     a.delete()
+    fix.schedule(v)
     return Response({"added_id": added_id, "removed": True})
 
 
@@ -422,6 +425,7 @@ def game_line_review(request, pk: int, line_id: int):
         if not removed:  # 그냥 되살리기: 합친 기록도 지움 (앞 대사는 그대로. 앞 대사까지 되돌리려면 30번 풀기)
             r.merged_into = r.pre_merge = None
     r.save()
+    fix.schedule(v)
     return Response({"id": line_id, "text": line["text"], "review": reviews.as_json(r)})
 
 
@@ -482,6 +486,7 @@ def game_line_merge(request, pk: int, line_id: int):
         b.pre_merge = {**before, "seq": seq, "merged_text": a.text, "merged_end": a.end_sec, "merged_speaker": a.speaker}
         a.save()
         b.save()
+    fix.schedule(v)
     return Response({"line": {"id": line_id, "text": a_line["text"], "review": reviews.as_json(a)},
                      "merged": {"id": b_line["id"], "text": b_line["text"], "review": reviews.as_json(b)}})
 
@@ -527,6 +532,7 @@ def game_line_unmerge(request, pk: int, line_id: int):
         if merged:
             a.save()
         b.save()
+    fix.schedule(v)
     out = {"merged": {"id": line_id, "text": b_line["text"], "review": reviews.as_json(b)}}
     out["line"] = {"id": a_line["id"], "text": a_line["text"], "review": reviews.as_json(a)} if a is not None else None
     return Response(out)
@@ -582,11 +588,11 @@ def game_cut_review(request, pk: int, transition_id: int):
             raise ApiError("verdict 는 pass, fail, null 중 하나입니다")
         r.verdict = verdict or ""
     if "fix" in request.data:
-        fix = cuts.parse_fix(request.data.get("fix"), tr)
-        moved = fix["fix_start_sec"] is not None and (fix["fix_start_sec"], fix["fix_end_sec"]) != (tr["start_sec"], tr["end_sec"])
-        if moved and cuts.occupied(v, trans, fix["fix_start_sec"], fix["fix_end_sec"], exclude=transition_id):
+        cut_fix = cuts.parse_fix(request.data.get("fix"), tr)
+        moved = cut_fix["fix_start_sec"] is not None and (cut_fix["fix_start_sec"], cut_fix["fix_end_sec"]) != (tr["start_sec"], tr["end_sec"])
+        if moved and cuts.occupied(v, trans, cut_fix["fix_start_sec"], cut_fix["fix_end_sec"], exclude=transition_id):
             raise ApiError("이미 전환이 있는 시각입니다")
-        for k, val in fix.items():
+        for k, val in cut_fix.items():
             setattr(r, k, val)
     if not r.verdict and cuts.fix_of(r) is None:  # 판정도 수정도 없으면 지운다
         if r.pk:
@@ -595,6 +601,7 @@ def game_cut_review(request, pk: int, transition_id: int):
     else:
         r.save()
         saved = r
+    fix.schedule(v)
     reviews = cuts.current(v, trans)
     return Response({"transition_id": transition_id, "verdict": (saved.verdict or None) if saved else None,
                      "fix": cuts.fix_of(saved) if saved else None,
@@ -612,6 +619,7 @@ def game_cut_add(request, pk: int):
     if cuts.occupied(v, trans, start, end):
         raise ApiError("이미 전환이 있는 시각입니다")
     a = CutAdded.objects.create(video=v, start_sec=start, end_sec=end, kind=kind)
+    fix.schedule(v)
     return Response({"id": a.id, "start_sec": a.start_sec, "end_sec": a.end_sec, "kind": a.kind,
                      "summary": cuts.summary(trans, cuts.current(v, trans), v.cut_added.count())}, status=201)
 
@@ -624,6 +632,7 @@ def game_cut_added_remove(request, pk: int, added_id: int):
     if a is None:
         raise Http404("추가한 전환을 찾을 수 없습니다")
     a.delete()
+    fix.schedule(v)
     trans = cuts.transitions(v)
     return Response({"id": added_id, "removed": True,
                      "summary": cuts.summary(trans, cuts.current(v, trans), v.cut_added.count())})

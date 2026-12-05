@@ -1,4 +1,4 @@
-"""analyzer HTTP 호출 (settings.MAIN_URL): 분석 작업과 숏폼 렌더 작업만 (12-04). 결과는 MinIO 에서 읽는다.
+"""analyzer HTTP 호출 (settings.MAIN_URL): 분석 작업 · 검수 적용본 다시 만들기 · 숏폼 렌더 작업만 (12-04). 결과는 MinIO 에서 읽는다.
 연동 스펙은 video-analyzer/api/*/schemas.py."""
 
 import requests
@@ -28,6 +28,12 @@ def start_job(job_id: str, video: str, stages: list[str], genre: str, context: d
     다른 작업이 돌고 있으면 ApiError 409."""
     return _call("POST", "/jobs", json={"job_id": job_id, "video": video, "stages": stages, "genre": genre,
                                         "context": context, "params": params or {}})
+
+
+def rebuild_bundle(work_name: str, review: dict) -> dict:
+    """POST /bundles — 단계를 돌리지 않고 지금 검수로 analyzer_fix.json 만 다시 만들어 MinIO 에 올린다 (12-06, games/fix.py).
+    응답 {work_name, genre, fix_key, scene_index}. 404 결과 폴더 없음 · 409 그 영상 분석 중."""
+    return _call("POST", "/bundles", timeout=120, json={"work_name": work_name, "review": review})
 
 
 def get_job(job_id: str) -> dict:

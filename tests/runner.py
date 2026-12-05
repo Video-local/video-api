@@ -18,6 +18,9 @@ class Runner(DiscoverRunner):
         from domain.common import genres
 
         super().setup_test_environment(**kwargs)
+        from domain.common.games import fix
+
+        fix.AUTO = False  # 검수 저장 뒤 백그라운드로 analyzer 를 부르지 않게 (fix 테스트는 직접 켠다)
         self._orig = genres._load
         genres._load = lambda: json.loads(json.dumps(GENRES))
 

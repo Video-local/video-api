@@ -70,8 +70,10 @@ class LineReviewTest(TestCase):
         src.storage = Storage({"a/analyzer.json": orig, "a/analyzer_fix.json": fix})
         src.manifest = {"bundle_key": "a/analyzer.json", "fix_key": "a/analyzer_fix.json"}
         self.assertEqual(src.json("analyzer"), fix)
-        src.manifest = {"bundle_key": "a/analyzer.json", "fix_key": None}
-        self.assertEqual(src.json("analyzer"), orig)
+        self.assertEqual(src.json(bundle.ORIGINAL), orig)
+        src.manifest = {"bundle_key": "a/analyzer.json", "fix_key": None, "work_name": "ep"}  # 적용본이 없는 예전 실행
+        with self.assertRaisesRegex(bundle.MissingFix, "rebuild_fix ep"):
+            src.json("analyzer")
 
     def test_review_screen_reads_original_lines(self):
         """적용본(analyzer_fix.json)이 있으면 Video.original_lines 에 원본 대사(지운 대사의 화면 정보 포함)를 두고 4번이 그것을 쓴다."""

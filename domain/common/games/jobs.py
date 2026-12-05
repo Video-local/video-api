@@ -4,7 +4,7 @@ import logging
 import time
 
 from core.exceptions import ApiError
-from domain.common.games import analyzer, reviews
+from domain.common.games import analyzer, fix, reviews
 from domain.common.models import AnalyzeStatus, Video
 from domain.esport.models import LolGame, Player
 from domain.esport.lol.lck.teams_ko import TEAMS_KO
@@ -119,7 +119,8 @@ def _finish(v: Video, error: str) -> None:
     """MinIO 의 analyzer.json(+ 옆 파일)을 다시 읽어 저장한다. error 가 있거나 옛 형식이거나 결과 파일을 못 읽으면 failed.
     못 읽은 파일 하나 때문에 목록(1번, 영상마다 refresh)이 500 이 되지 않게 오류는 이 영상에만 남긴다 (코드 리뷰 12-02)."""
     try:
-        saved = save_video(stored(v.work_name), v.work_name, v.title, v.language, video_name=v.video_name)
+        # 적용본은 작업을 시작할 때의 검수로 만들어졌다 → 비워 두고 아래 fix.schedule 이 그 사이 고친 검수로 다시 맞춘다
+        saved = save_video(stored(v.work_name), v.work_name, v.title, v.language, video_name=v.video_name, fix_review="")
     except bundle.UnsupportedBundle as e:
         saved, error = v, error or str(e)
     except Exception as e:  # 쓰다 만 json · 모양이 다른 옆 파일 등 (save_video 는 한 트랜잭션이라 아무것도 안 바뀜)
@@ -129,3 +130,4 @@ def _finish(v: Video, error: str) -> None:
         saved.analyze_status, saved.error = AnalyzeStatus.FAILED, error
         saved.save(update_fields=["analyze_status", "error"])
     v.refresh_from_db()
+    fix.schedule(v)
