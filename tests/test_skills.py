@@ -44,7 +44,50 @@ class SkillEvalsTest(TestCase):
         self.assertEqual((by[ADD]["should"], by[ADD]["picked"], by[ADD]["hit"]), (4, 3, 2))
         self.assertEqual((by[ADD]["precision"], by[ADD]["recall"]), (0.6667, 0.5))
         self.assertEqual((by[ADD]["miss"], by[ADD]["wrong"]), (2, 1))
-        self.assertEqual(by[STAGE]["recall"], 0.0)  # 골라야 했는데 add-endpoint 를 고름
+        self.assertNotIn(STAGE, by)  # 요청 파일 기준: add-stage 요청 파일의 실행이 없으면 add-stage 칸도 없다 (run.py report 와 같음)
+
+    def test_precision_counts_right_picks_from_other_files(self):
+        """다른 스킬 파일의 요청이라도 정답이 이 스킬이고 이 스킬을 골랐으면 정밀도에서 맞은 것 (코드 리뷰 12-04: 10/10 이 10/11 로 나오던 것)."""
+        rows = [row("add-endpoint-s1", 1, ADD, ADD, "correct"),
+                row("add-stage-n4", 1, ADD, ADD, "correct", skill=STAGE)]  # add-stage 파일, 정답 add-endpoint
+        self.post(rows)
+        by = {s["skill"]: s["eval"] for s in self.client.get("/skills").json()["skills"]}
+        self.assertEqual((by[ADD]["picked"], by[ADD]["precision"], by[ADD]["wrong"]), (2, 1.0, 0))
+        self.assertEqual((by[ADD]["should"], by[ADD]["recall"]), (1, 1.0))  # 재현율은 그 스킬 파일 기준 그대로
+
+    def test_at_run_verdict_is_kept(self):
+        """정답을 나중에 바꿔도 기본 화면은 실행 당시 판정, ?rejudge=1 이면 지금 정답 (12-04: after-2 104 → 102 문제)."""
+        self.post()
+        SkillEvalCase.objects.create(case_id="add-endpoint-n1", skill=ADD, kind="should_not", split="train",
+                                     repo="video-api", prompt="x", expect="")
+        r = self.client.post("/skills/cases/add-endpoint-n1", {"expect": ADD}, content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        run = SkillEvalRun.objects.get(case_id="add-endpoint-n1")
+        self.assertEqual((run.verdict, run.verdict_at_run, run.expect_at_run), ("miss", "correct", ""))
+        self.assertEqual(self.client.get("/skills").json()["totals"]["correct"], 3)
+        self.assertEqual(self.client.get("/skills?rejudge=1").json()["totals"]["correct"], 2)
+        n1 = next(c for c in self.client.get("/skills/evals?only=all").json()["cases"] if c["id"] == "add-endpoint-n1")
+        self.assertIsNone(n1["expect"])  # 당시 정답
+
+    def test_common_cases_only(self):
+        self.post(batch="base")
+        self.post([row("add-endpoint-s1", 1, ADD, ADD, "correct"), row("add-endpoint-s9", 1, ADD, None, "miss")],
+                  batch="after-1")
+        d = self.client.get("/skills?batch=after-1&compare=base&common=1").json()
+        add = next(s for s in d["skills"] if s["skill"] == ADD)
+        self.assertTrue(d["common"])
+        self.assertEqual((add["eval"]["should"], add["compare"]["should"]), (1, 2))  # 둘 다 있는 s1 만
+        self.assertEqual(d["totals"]["eval_runs"], 1)
+
+    def test_batches_have_dates(self):
+        self.post()
+        b = self.client.get("/skills").json()["batches"][0]
+        self.assertEqual((b["runs"], b["first_ran_at"][:10], b["last_ran_at"][:10]), (6, "2026-11-17", "2026-11-17"))
+
+    def test_frozen_batch_rejects_new_eval(self):
+        r = self.client.post("/skills/evals/jobs", {"batch": "baseline-sonnet"}, content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("current-sonnet", r.json()["error"])
 
     def test_resend_does_not_duplicate(self):
         self.post()
@@ -221,7 +264,8 @@ class SkillEvalCasesTest(TestCase):
         self.assertEqual((c["expect"], c["kind"], c["change"]), (None, "should_not", "edit"))
         verdicts = list(SkillEvalRun.objects.order_by("run").values_list("verdict", flat=True))
         self.assertEqual(verdicts, ["correct", "wrong"])
-        self.assertEqual(self.client.get("/skills").json()["totals"]["miss"], 0)
+        self.assertEqual(self.client.get("/skills?rejudge=1").json()["totals"]["miss"], 0)
+        self.assertEqual(self.client.get("/skills").json()["totals"]["miss"], 1)  # 기본은 실행 당시 판정
 
         # 옛 정답이 든 결과 파일을 다시 보내도 지금 정답으로 판정한다
         self.post_runs([row("add-endpoint-s1", 1, ADD, None, "miss")])

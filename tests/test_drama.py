@@ -99,38 +99,46 @@ class CharactersTest(TestCase):
         self.assertIn("scenes", r["faces"][0])
 
     def test_face_thumbs_go_to_storage(self):
-        """장면별 얼굴 썸네일: 파일을 MinIO faces/<이름>/ 에 올리고 DB 에는 key, 23번은 공개 URL."""
-        from domain.common import outputs
+        """장면별 얼굴 썸네일: analyzer 가 MinIO raw/<이름>/<실행>/faces/ 에 올려 둔 것의 key 를 DB 에, 23번은 공개 URL (12-04)."""
+        from domain.common import bundle, outputs
+
+        class Stored(bundle.LocalSource):  # MinIO 대신 폴더, 썸네일 key 는 StoredSource 와 같은 모양
+            def face_key(self, thumb_path):
+                return f"raw/d9/{thumb_path}"
+
         chars = [{"id": "char-1", "tmdb_person_id": 1, "actor": "배우1", "role": "주인공", "score": 0.6,
                   "samples": [{"t": 5.0, "cut_id": "cut-1", "thumb_path": "faces/F1/5.0.jpg"}]}]
         with tempfile.TemporaryDirectory() as tmp:
-            folder = write(tmp, show=SHOW, cast=CAST, characters=chars)
-            (folder / "faces" / "F1").mkdir(parents=True)
-            (folder / "faces" / "F1" / "5.0.jpg").write_bytes(b"jpg")
-            with mock.patch("config.storage.delete_prefix") as dp, mock.patch("config.storage.upload_file") as up:
-                v = outputs.save_video(folder, "d9", "작품 9화", "ko", genre="drama")
-        dp.assert_called_once_with("faces/d9/")
-        self.assertEqual(up.call_args.args[1:], ("faces/d9/F1/5.0.jpg", "image/jpeg"))
-        self.assertEqual(v.drama.faces[0]["samples"][0]["thumb_key"], "faces/d9/F1/5.0.jpg")
+            v = outputs.save_video(Stored(write(tmp, show=SHOW, cast=CAST, characters=chars)), "d9", "작품 9화", "ko", genre="drama")
+        self.assertEqual(v.drama.faces[0]["samples"][0]["thumb_key"], "raw/d9/faces/F1/5.0.jpg")
         with self.settings(S3_PUBLIC_ENDPOINT_URL="http://s3", S3_BUCKET="vod"):
             body = self.client.get(f"/games/{v.id}/characters").json()
-        self.assertEqual(body["faces"][0]["samples"][0]["thumb_url"], "http://s3/vod/faces/d9/F1/5.0.jpg")
+        self.assertEqual(body["faces"][0]["samples"][0]["thumb_url"], "http://s3/vod/raw/d9/faces/F1/5.0.jpg")
+        # 대표 얼굴: Face 를 처음 만들 때 저장한 옛 주소(faces/<영상>/…, 지운 파일)가 남아 있어도 지금 key 로 준다
+        v.drama.faces[0]["thumb_key"] = "raw/d9/faces/F1/best.jpg"
+        v.drama.save()
+        v.faces.update(thumb_url="http://s3/vod/faces/d9/F1/best.jpg")
+        v.drama.faces[0]["samples"][0]["thumb_key"] = "faces/d9/F1/5.0.jpg"  # 옛 key 는 500 이 아니라 사진 없음
+        v.drama.save()
+        with self.settings(S3_PUBLIC_ENDPOINT_URL="http://s3", S3_BUCKET="vod"):
+            body = self.client.get(f"/games/{v.id}/characters").json()
+        self.assertEqual(body["faces"][0]["thumb_url"], "http://s3/vod/raw/d9/faces/F1/best.jpg")
+        self.assertIsNone(body["faces"][0]["samples"][0]["thumb_url"])
 
     def test_human_speaker_label(self):
-        """대사 검수에서 사람이 말한 사람을 정하면 저장하고, voice 를 돌릴 때 이름표 {start_sec, end_sec, speaker} 로 넘긴다."""
+        """대사 검수에서 사람이 말한 사람을 정하면 저장하고, 분석을 돌릴 때 context.review 대사 검수로 넘긴다 (12-06)."""
         v = bundles.save_drama("d3", "작품 3화", lines=[{"id": 1, "start_sec": 1.0, "end_sec": 2.0, "text": "안녕"}],
                                show=SHOW, cast=[{"tmdb_person_id": 7, "actor": "배우", "role": "스즈키"}], video={"video_name": "d3.mp4"})
         ok = self.client.post(f"/games/{v.id}/lines/1/review", {"speaker": "char-7"}, content_type="application/json")
         self.assertEqual(ok.json()["review"]["speaker"], "char-7")
         bad = self.client.post(f"/games/{v.id}/lines/1/review", {"speaker": "char-99"}, content_type="application/json")
         self.assertEqual(bad.status_code, 400)  # 이 영상 출연진이 아님
-        from domain.common import bundle
-        from domain.common.games import reviews
-        self.assertEqual(reviews.speaker_labels(v, bundle.lines(v.results)), [{"start_sec": 1.0, "end_sec": 2.0, "speaker": "char-7"}])
-        with mock.patch("domain.common.games.analyzer.list_videos", return_value=[{"name": "d3.mp4", "selectable": True}]), \
+        with mock.patch("domain.common.sources.list_videos", return_value=[{"name": "d3.mp4", "selectable": True}]), \
              mock.patch("domain.common.games.analyzer.start_job", return_value={"status": "running"}) as start:
             self.client.post(f"/games/{v.id}/analyze", {"stages": ["voice"]}, content_type="application/json")
-        self.assertEqual(start.call_args.args[4]["speaker_labels"], [{"start_sec": 1.0, "end_sec": 2.0, "speaker": "char-7"}])
+        self.assertEqual(start.call_args.args[4]["review"]["lines"],
+                         [{"line_id": 1, "asr_text": "안녕", "text": None, "start_sec": None, "end_sec": None, "removed": False,
+                           "merged_into": None, "speaker": "char-7"}])
         cleared = self.client.post(f"/games/{v.id}/lines/1/review", {"speaker": ""}, content_type="application/json")
         self.assertIsNone(cleared.json()["review"]["speaker"])
 
@@ -211,7 +219,7 @@ class HighlightsTest(TestCase):
     """14번 /events 드라마: highlights.json → DramaEpisode.highlights → 추천 장면 (events 는 빈 목록)."""
 
     def test_scenes(self):
-        hl = [{"id": "hl-2", "rank": 2, "start_sec": 50.0, "end_sec": 80.0, "duration_sec": 30.0, "line_ids": ["line-005", "line-009"],
+        hl = [{"id": "hl-2", "rank": 2, "start_sec": 50.0, "end_sec": 80.0, "duration_sec": 30.0, "line_ids": ["line-005", "added-003"],
                "cuts": ["cut-007"], "characters": [], "title": "둘째", "titles": ["둘째"], "reason": "r2", "source": "llm", "warnings": []},
               {"id": "hl-1", "rank": 1, "start_sec": 0.0, "end_sec": 20.0, "duration_sec": 20.0, "line_ids": ["line-001", "line-003"],
                "cuts": ["cut-001", "cut-002"], "characters": ["char-1", "char-9"], "title": "첫 만남", "titles": ["첫 만남", "인사"],
@@ -221,7 +229,9 @@ class HighlightsTest(TestCase):
         self.assertEqual(body["events"], [])
         s1 = body["scenes"][0]
         self.assertEqual((s1["id"], s1["title"], s1["clip"], s1["events"]), ("hl-1", "첫 만남", {"start_sec": 0.0, "end_sec": 20.0}, []))
-        self.assertEqual(s1["line_ids"], [1, 3])  # 대사 검수와 같은 정수 번호
+        self.assertEqual((s1["line_ids"], s1["added_ids"]), ([1, 3], [None, None]))  # 대사 검수와 같은 정수 번호
+        s2 = body["scenes"][1]
+        self.assertEqual((s2["line_ids"], s2["added_ids"]), ([5, None], [None, 3]))  # 사람이 추가한 대사는 ASR 3번이 아님
         self.assertEqual(s1["characters"], [{"id": "char-1", "actor": "배우1", "role": "주인공"}])  # 모르는 char-9 는 빠짐
         self.assertEqual([s["rank"] for s in body["scenes"]], [1, 2])
 

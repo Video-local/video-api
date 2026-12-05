@@ -8,12 +8,17 @@ name: video  # 네트워크 video_default, 볼륨 video_* (폴더 이름과 무�
 services:
   api:
     build: .
-    env_file: .env
+    env_file:
+      - path: ../video-analyzer/.env  # GEMINI_API_KEY (장면 검색 18번, analyzer 와 같은 키). 아래 .env 가 이긴다
+        required: false
+      - .env
     ports:
       - "8002:8000"  # 호스트 8000 은 ui. 컨테이너끼리는 http://api:8000
     volumes:
       - .:/app  # 코드 수정 시 자동 reload
-      - ${ANALYZER_OUTPUTS:-../video-analyzer/outputs}:/outputs:ro  # import_outputs 가 읽는 analyzer 결과
+      - ${VIDEOS_DIR:-./videos}:/videos:ro  # 원본 영상 (목록 12번 · 브라우저 재생 GET /videos/{name}/file). analyzer 와 같은 폴더
+    environment:
+      VIDEOS_ROOT: /videos
     depends_on:
       db:
         condition: service_healthy
@@ -42,7 +47,7 @@ services:
       - api
 
   analyzer:
-    # 분석 파이프라인 (video-analyzer). 영상 목록 /videos, 분석 작업 /jobs, 숏폼 렌더 /shorts
+    # 분석 파이프라인 (video-analyzer). 분석 작업 /jobs, 숏폼 렌더 /shorts. 결과는 MinIO 에 올리고 끝 (api 가 MinIO 에서 읽음)
     image: video-analyzer
     build: ../video-analyzer
     env_file:
@@ -53,12 +58,22 @@ services:
       TMDB_ACCESS_TOKEN: ${TMDB_ACCESS_TOKEN:-}  # 드라마 header 단계 (이 폴더 .env 에서 읽음)
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       TMDB_LANGUAGE: ${TMDB_LANGUAGE:-ko-KR}
+      # 결과 저장소 (api 와 같은 MinIO). 분석 결과 raw/ · lol/ · drama/, 숏폼 shorts/, 장르 정의 config/genres.json
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-vod}
+      S3_REGION: ${S3_REGION:-us-east-1}
     ports:
-      - "127.0.0.1:8001:8001"  # 원본 영상을 내주므로 이 컴퓨터에서만 (GET /videos/{name}/file)
+      - "127.0.0.1:8001:8001"  # api 만 부르면 되지만 로컬 확인용으로 이 컴퓨터에만 연다
     volumes:
-      - ../video-analyzer:/app  # 결과는 ../video-analyzer/outputs 에 쌓이고 api 가 /outputs 로 읽는다
+      - ../video-analyzer:/app  # 작업 공간 ../video-analyzer/outputs (중간 파일·다시 돌리기용, api 는 읽지 않음)
       - ${VIDEOS_DIR:-./videos}:/data:ro  # 분석할 원본 영상 폴더 (1920x1080 영상만 고를 수 있음)
     command: uvicorn app.main:app --host 0.0.0.0 --port 8001
+    depends_on:
+      minio:  # 시작할 때 config/genres.json 을 쓰므로 MinIO 가 받을 준비가 된 뒤에 뜬다 (12-04 코드 리뷰)
+        condition: service_healthy
+        required: false  # minio 프로필 없이(바깥 S3) 띄울 때는 기다리지 않는다
 
   db:
     profiles: ["postgres"]
@@ -91,6 +106,11 @@ services:
       - "9001:9001"  # 웹 콘솔
     volumes:
       - miniodata:/data
+    healthcheck:  # 이미지에 curl 이 없어 bash 로 /minio/health/ready 를 묻는다
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /minio/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *' 200 '* ]]"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
 volumes:
   pgdata:

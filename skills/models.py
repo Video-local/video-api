@@ -48,7 +48,10 @@ class SkillEvalRun(models.Model):
     got = models.CharField(max_length=100, blank=True)  # 고른 스킬 (없으면 빈칸)
     first_tool = models.CharField(max_length=100, blank=True)  # 첫 도구 호출 이름 (Skill, Bash …)
     first_input = models.CharField(max_length=300, blank=True)  # 첫 도구 입력 요약 (Bash 명령, Read 파일 경로 …)
-    verdict = models.CharField(max_length=10, choices=Verdict.choices)
+    verdict = models.CharField(max_length=10, choices=Verdict.choices)  # 지금 정답으로 판정 (정답을 바꾸면 다시 판정)
+    # 실행 당시 기록 그대로 (run.py 가 보낸 값). 화면 기본은 이것으로 집계해 과거 점수가 나중에 바뀌지 않게 한다
+    expect_at_run = models.CharField(max_length=100, blank=True)
+    verdict_at_run = models.CharField(max_length=10, choices=Verdict.choices, blank=True)
     model = models.CharField(max_length=50)
     input_tokens = models.PositiveIntegerField(default=0)
     sec = models.FloatField(default=0)

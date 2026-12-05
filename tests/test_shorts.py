@@ -66,18 +66,28 @@ class LolShortsTest(TestCase):
             self.assertIn(msg, r.json()["error"])
         self.assertEqual(self.client.get("/shorts/999").status_code, 404)
 
+    def test_done_without_storage_key_fails(self, _src):
+        """analyzer 에 저장소 설정이 없어 올리지 못했으면 실패로 남긴다."""
+        with mock.patch("domain.common.shorts.analyzer.create_short", side_effect=fake_create):
+            sid = self.post({"event_ids": [1]}).json()["id"]
+        key = Short.objects.get(pk=sid).key
+        with mock.patch("domain.common.shorts.analyzer.get_short", return_value=state(key, "succeeded")):
+            body = self.client.get(f"/shorts/{sid}").json()
+        self.assertEqual(body["status"], "failed")
+
     def test_refresh_done_uploads_and_list(self, _src):
         with mock.patch("domain.common.shorts.analyzer.create_short", side_effect=fake_create):
             sid = self.post({"event_ids": [1]}).json()["id"]
         short = Short.objects.get(pk=sid)
-        done = state(short.key, "succeeded", output=f"t/shorts/{short.key}.mp4", render_sec=2.8)
-        with mock.patch("domain.common.shorts.analyzer.get_short", return_value=done), \
-                mock.patch("domain.common.shorts.storage.upload_file") as up:
+        # analyzer 가 렌더해 저장소에 올리고 storage_key 로 알려 준다 (12-04, api 는 파일을 옮기지 않음)
+        done = state(short.key, "succeeded", output=f"t/shorts/{short.key}.mp4", render_sec=2.8,
+                     storage_key=f"shorts/{short.key}.mp4")
+        with mock.patch("domain.common.shorts.analyzer.get_short", return_value=done):
             body = self.client.get(f"/shorts/{sid}").json()
         self.assertEqual((body["status"], body["render_sec"]), ("done", 2.8))
         self.assertNotIn("bgm", body)  # BGM 은 12-01 뺐다
         self.assertTrue(body["video_url"].endswith(f"/shorts/{short.key}.mp4"))
-        self.assertEqual(up.call_args.args[1], f"shorts/{short.key}.mp4")
+        self.assertEqual(Short.objects.get(pk=sid).storage_key, f"shorts/{short.key}.mp4")
         self.assertEqual(self.client.get(f"/games/{self.v.id}/shorts").json()["shorts"][0]["id"], sid)
 
     def test_remove(self, _src):
@@ -114,20 +124,6 @@ class LolShortsTest(TestCase):
             self.assertEqual(self.post({"event_ids": [1]}).status_code, 502)
         self.assertEqual(Short.objects.get().status, "failed")
 
-    def test_query(self, _src):
-        cache.clear()
-        res = {"filter": {"killer": "red_jungle"}, "title": "카나비 킬 모음", "note": None, "error": None}
-        post = lambda body: self.client.post(f"/games/{self.v.id}/shorts/query", body, content_type="application/json")
-        with mock.patch("domain.common.shorts.analyzer.parse_query", return_value=res) as pq:
-            self.assertEqual(post({"text": "카나비 킬 모음"}).json(), {"text": "카나비 킬 모음", **res})
-            post({"text": "카나비 킬 모음"})
-        self.assertEqual(pq.call_count, 1)  # 같은 글은 저장해 둔 결과
-        self.assertEqual(pq.call_args.args[1], {"red_jungle": "HLE Kanavi (나피리)"})  # 선수 목록은 analyzer.json header.players
-        with mock.patch("domain.common.shorts.analyzer.parse_query", side_effect=ApiError("연결 실패", 502)):
-            self.assertEqual(post({"text": "아무거나"}).json()["error"], "연결 실패")
-        for bad in ({}, {"text": ""}, {"text": "가" * 201}):
-            self.assertEqual(post(bad).status_code, 400, bad)
-
     def test_key_changes_with_analysis(self, _src):
         segs = [{"start_sec": 1.0, "end_sec": 2.0}]
         ov = sh.overlay(self.v, segs, "t")
@@ -151,8 +147,6 @@ class DramaShortsTest(TestCase):
         _, video, _, _, title_lines, captions, layout = cs.call_args.args
         self.assertEqual((video, title_lines, captions, layout), ("d.mp4", ["100일의 거짓말 1화", "첫 만남"], [], "drama"))  # 대사 자막 없음
 
-    def test_event_mode_and_query_are_lol_only(self, _src):
+    def test_event_mode_is_lol_only(self, _src):
         r = self.client.post(f"/games/{self.v.id}/shorts", {"event_ids": [1]}, content_type="application/json")
         self.assertEqual(r.status_code, 400)
-        q = self.client.post(f"/games/{self.v.id}/shorts/query", {"text": "가경 장면"}, content_type="application/json")
-        self.assertEqual(q.status_code, 400)

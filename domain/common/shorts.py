@@ -8,7 +8,7 @@
    - 같은 key 가 있으면 그 숏폼을 돌려준다 (done 이면 렌더 없이 바로, failed 면 다시 맡김)
    - 없으면 Short 를 만들고 analyzer POST /shorts 로 맡긴다 (analyzer 가 줄을 세움)
 2. GET /shorts/{id} → 끝나지 않았으면 analyzer 에 상태를 묻는다
-   - succeeded: analyzer 결과 폴더(/outputs, 읽기 전용 마운트)의 mp4 를 저장소 shorts/<key>.mp4 로 올리고 done
+   - succeeded: analyzer 가 저장소 shorts/<key>.mp4 에 올려 둔 것(storage_key)을 남기고 done (12-04, api 는 파일을 옮기지 않음)
    - analyzer 를 다시 띄워 기록이 없으면(404) 같은 내용으로 다시 맡긴다 (결과 파일이 있으면 analyzer 가 바로 succeeded)
 
 영상 위 글자 (overlay, LLM 없음)
@@ -26,18 +26,24 @@ from django.utils import timezone
 
 from config import storage
 from core.exceptions import ApiError
-from domain.common import bundle
+from domain.common import bundle, genres
 from domain.common.games import analyzer, jobs
 from domain.common.models import Short, ShortStatus, Video
-from domain.common.outputs import OUTPUTS_ROOT
 
-PRE_SEC, POST_SEC, MAX_PAD = 6.0, 4.0, 15.0
+PRE_SEC, POST_SEC, MAX_PAD = 6.0, 4.0, 15.0  # 장르 정의에 shorts.pre_sec · post_sec 가 없을 때 (LoL 이벤트 클립)
 TYPE_LABEL = {"kill": "킬", "tower": "타워", "objective": "오브젝트"}
 LAYOUT_VERSION = "v7"  # 렌더 화면 구성 (v5: LoL 설명 자막 끔, v6: 12-01 장르별 layout · 드라마 대사 자막, v7: 드라마 자막 뺌). 바꾸면 다시 렌더
 
 
 def layout_of(v: Video) -> str:
-    return "drama" if v.genre == "drama" else "lol"
+    """숏폼 화면 구성 (장르 정의 shorts.layout, analyzer pipeline/shorts/render.py LAYOUTS)."""
+    return genres.of(v.genre).shorts.get("layout") or "lol"
+
+
+def pads(v: Video) -> tuple[float, float]:
+    """이벤트 클립 앞뒤 여유 (장르 정의 shorts.pre_sec · post_sec)."""
+    s = genres.of(v.genre).shorts
+    return float(s.get("pre_sec", PRE_SEC)), float(s.get("post_sec", POST_SEC))
 
 
 def merge(spans: list[dict]) -> list[dict]:
@@ -148,29 +154,6 @@ def title_for(picked: list[dict]) -> str:
     return ", ".join(f"{k} {n}" for k, n in counts.items())
 
 
-def query(v: Video, text: str) -> dict:
-    """모음형 요청 글 → 조건 (analyzer LLM, LoL). 선수 목록은 analyzer.json header.players. 같은 글은 1시간 저장.
-
-    Raises:
-        ApiError: 드라마(400).
-    """
-    if v.genre != "lol":
-        raise ApiError("요청 글로 조건 만들기는 LoL 영상만 됩니다")
-    players = {slot: f"{p.get('team')} {p.get('name')} ({p.get('champion')})"
-               for slot, p in (bundle.header(v.results).get("players") or {}).items() if p.get("name")}
-    ck = "shorts-query:" + hashlib.sha256(json.dumps([v.id, text, players], ensure_ascii=False).encode()).hexdigest()
-    if (hit := cache.get(ck)) is not None:  # 같은 요청 글로 다시 열 때(새로고침) LLM 을 다시 부르지 않는다
-        return hit
-    try:
-        res = analyzer.parse_query(text, players)
-    except ApiError as e:
-        return {"text": text, "filter": {}, "title": None, "note": None, "error": e.message}  # 실패는 저장 안 함
-    out = {"text": text, **res}
-    if not res.get("error"):
-        cache.set(ck, out, 60 * 60)
-    return out
-
-
 def _get_or_submit(v: Video, key: str, event_ids: list, segments: list[dict], title: str, ov: dict) -> tuple[Short, bool]:
     """같은 key 숏폼이 있으면 그것 (실패한 것이면 다시 맡김), 없으면 만들고 analyzer 에 맡긴다."""
     short = Short.objects.filter(key=key).first()
@@ -223,7 +206,7 @@ def refresh(short: Short) -> Short:
 
 
 def _apply(short: Short, state: dict) -> None:
-    """analyzer 상태를 숏폼에 반영한다. 끝났으면 mp4 를 저장소에 올린다."""
+    """analyzer 상태를 숏폼에 반영한다. 끝났으면 analyzer 가 저장소에 올린 mp4 의 key(storage_key)를 남긴다."""
     status = state["status"]
     if status in ("queued", "rendering"):
         if short.status != status:
@@ -233,11 +216,9 @@ def _apply(short: Short, state: dict) -> None:
     if status == "failed":
         short.status, short.error, short.finished_at = ShortStatus.FAILED, state.get("error") or "렌더 실패", timezone.now()
     else:
-        key = f"shorts/{short.key}.mp4"
-        try:
-            storage.upload_file(OUTPUTS_ROOT / state["output"], key, "video/mp4")
-        except Exception as e:  # 저장소 꺼짐, 파일 없음
-            short.status, short.error = ShortStatus.FAILED, f"저장소에 올리지 못했습니다: {e}"
+        key = state.get("storage_key")
+        if not key:  # analyzer 에 저장소 설정이 없음 (S3_ENDPOINT_URL)
+            short.status, short.error = ShortStatus.FAILED, "analyzer 가 숏폼을 저장소에 올리지 못했습니다"
         else:
             short.status, short.storage_key, short.error = ShortStatus.DONE, key, ""
             short.render_sec = state.get("render_sec")
@@ -247,7 +228,7 @@ def _apply(short: Short, state: dict) -> None:
 
 def remove(short: Short) -> None:
     """숏폼을 지운다 (25번): 저장소 mp4 와 행. 렌더 중이어도 지운다 (analyzer 는 끝까지 렌더하지만 api 는 더 묻지 않는다).
-    analyzer 결과 폴더의 mp4(outputs/<영상>/shorts/<key>.mp4)는 남는다: 같은 숏폼을 다시 만들면 다시 렌더하지 않고 그 파일을 쓴다.
+    analyzer 작업 폴더의 mp4(outputs/<영상>/shorts/<key>.mp4)는 남는다: 같은 숏폼을 다시 만들면 다시 렌더하지 않고 그 파일을 다시 올린다.
 
     Raises:
         ApiError: 저장소에서 지우지 못함 (502, 행은 남김).

@@ -36,13 +36,33 @@ class GamesTest(TestCase):
 
     def test_video_url(self):
         v = Video.objects.create(title="원본 있음", work_name="lck_900-1500s", video_name="lck final.mp4")
-        with self.settings(MAIN_PUBLIC_URL="http://localhost:8001/"):
+        with self.settings(API_PUBLIC_URL="http://localhost:8002/"):  # 원본 재생은 api (12-04 analyzer 에서 옮김)
             d = self.client.get(f"/games/{v.id}").json()
-        self.assertEqual(d["video"], "lck final.mp4")
-        self.assertEqual(d["video_url"], "http://localhost:8001/videos/lck%20final.mp4/file")
-        part = Video.objects.create(title="구간", work_name="lck_final_900-1500s", playback_name="lck_final.mp4")
-        d = self.client.get(f"/games/{part.id}").json()
-        self.assertEqual((d["video"], d["video_url"]), (None, "http://localhost:8001/videos/lck_final.mp4/file"))
+            self.assertEqual(d["video"], "lck final.mp4")
+            self.assertEqual(d["video_url"], "http://localhost:8002/videos/lck%20final.mp4/file")
+            part = Video.objects.create(title="구간", work_name="lck_final_900-1500s", playback_name="lck_final.mp4")
+            d = self.client.get(f"/games/{part.id}").json()
+        self.assertEqual((d["video"], d["video_url"]), (None, "http://localhost:8002/videos/lck_final.mp4/file"))
+
+    def test_video_file_range(self):
+        """GET /videos/{name}/file: 원본 영상 그대로, Range 요청, ui 출처만 CORS (12-04 analyzer 에서 옮김)."""
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "a.mp4").write_bytes(b"0123456789")
+            (Path(d) / "notes.txt").write_text("x")
+            with mock.patch.dict("os.environ", {"VIDEOS_ROOT": d}), self.settings(VIDEO_ALLOW_ORIGIN="http://localhost:8000"):
+                r = self.client.get("/videos/a.mp4/file", HTTP_RANGE="bytes=2-4")
+                self.assertEqual((r.status_code, b"".join(r.streaming_content)), (206, b"234"))
+                self.assertEqual(r["Content-Range"], "bytes 2-4/10")
+                self.assertEqual(r["Access-Control-Allow-Origin"], "http://localhost:8000")
+                r = self.client.get("/videos/a.mp4/file")
+                self.assertEqual((r.status_code, b"".join(r.streaming_content)), (200, b"0123456789"))
+                self.assertEqual(self.client.get("/videos/a.mp4/file", HTTP_RANGE="bytes=20-").status_code, 416)
+                for bad in ("b.mp4", "notes.txt", "..%2Fa.mp4"):
+                    self.assertEqual(self.client.get(f"/videos/{bad}/file").status_code, 404, bad)
 
     def test_screen_endpoint_removed(self):
         self.assertEqual(self.client.get(f"/games/{self.v.id}/screen").status_code, 404)  # 3번은 12-01 뺌

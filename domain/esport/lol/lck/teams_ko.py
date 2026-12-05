@@ -8,9 +8,3 @@ TEAMS_KO = {
     "BFX": "BNK 피어엑스", "DRX": "DRX", "DNF": "DN 프릭스", "BRO": "브리온",
     "BLG": "BLG", "JDG": "JDG", "TES": "TES", "AL": "AL", "WBG": "WBG",
 }
-
-
-def team_ko(acronym: str | None) -> str | None:
-    if not acronym:
-        return acronym
-    return {k.lower(): v for k, v in TEAMS_KO.items()}.get(acronym.lower(), acronym)

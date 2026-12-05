@@ -171,7 +171,9 @@ S3_PRESIGN_EXPIRES = int(os.environ.get("S3_PRESIGN_EXPIRES", "3600"))
 
 MAIN_URL = os.environ.get("MAIN_URL", "http://localhost:8001")
 # 브라우저가 analyzer 에 닿는 주소 (원본 영상 재생 video_url). compose 안 주소(MAIN_URL)와 다르다
-MAIN_PUBLIC_URL = os.environ.get("MAIN_PUBLIC_URL", "http://localhost:8001")
+# 브라우저가 원본 영상을 받을 api 주소 (GET /videos/{name}/file). 원본 재생은 12-04 analyzer 에서 api 로 옮김
+API_PUBLIC_URL = os.environ.get("API_PUBLIC_URL", "http://localhost:8002")
+VIDEO_ALLOW_ORIGIN = os.environ.get("VIDEO_ALLOW_ORIGIN", "http://localhost:8000")  # 원본을 canvas 로 읽는 ui 주소
 API_URL = os.environ.get("API_URL", "http://localhost:8002")
 
 # 테스트는 analyzer GET /genres 를 가짜로 (tests/runner.py)

@@ -27,6 +27,6 @@ class Command(BaseCommand):
 
         try:
             storage.ensure_public_read()
-            self.stdout.write(f"공개 읽기: {', '.join(storage.PUBLIC_PREFIXES)}")
+            self.stdout.write(f"공개 읽기: {', '.join(storage.PUBLIC_PATTERNS)}")
         except (BotoCoreError, ClientError) as e:  # 정책 권한이 없는 외부 저장소
             self.stderr.write(f"[warn] 공개 읽기 정책 실패 → HLS 재생이 막힐 수 있음: {e}")

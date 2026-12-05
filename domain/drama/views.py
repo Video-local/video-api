@@ -31,12 +31,17 @@ def _load_faces(v: Video):
         raise ApiError("등장인물 분석 결과가 아직 없습니다", 404)
     faces = DramaEpisode.of(v).faces
     cast = {c.tmdb_person_id: c for c in v.cast.all()}
-    rows = [Face(game=v, face_id=f["id"], thumb_url=storage.public_url(f.get("thumb_key")) or f.get("thumb_url") or "",
+    rows = [Face(game=v, face_id=f["id"], thumb_url=_thumb(f.get("thumb_key")) or f.get("thumb_url") or "",
                  scene_count=f.get("scene_count") or 0,
                  cast=cast.get(f.get("tmdb_person_id")), score=f.get("score"),
                  state=_state(cast.get(f.get("tmdb_person_id")), f.get("score"))) for f in faces]
     # 확인 기준(CHECK_SCORE) 아래는 넣지 않는다. 못 맞춘 얼굴(단역)은 faces.json 에 없고 analyzer work/characters.json 에만 있다
     Face.objects.bulk_create([f for f in rows if f.state != FaceState.NONE], ignore_conflicts=True)
+
+
+def _thumb(key: str | None) -> str | None:
+    """얼굴 사진 key → 공개 URL. 공개 경로가 아닌 옛 key(12-04 전 faces/<영상>/…)는 None (그 파일은 지웠다)."""
+    return storage.public_url(key) if key and storage.is_public(key) else None
 
 
 def _cast(c: Cast | None) -> dict | None:
@@ -61,12 +66,14 @@ def game_characters(request, pk: int):
     seen = appearances(v.results)  # 인물 숏폼 재료: 얼굴이 나온 장면을 이은 구간
     # 얼굴 연결 확인용: 장면마다 그 사람으로 묶인 얼굴 한 장 (faces.json samples)
     samples = {c["id"]: [{"t": s.get("t"), "cut_id": s.get("cut_id"),
-                          "thumb_url": storage.public_url(s["thumb_key"]) if s.get("thumb_key") else s.get("thumb_url")}
+                          "thumb_url": _thumb(s["thumb_key"]) if s.get("thumb_key") else s.get("thumb_url")}
                          for s in c.get("samples") or []]
                for c in ep.faces}  # 썸네일은 MinIO 공개 URL (옛 결과는 data URI 그대로)
+    # 대표 얼굴은 Face 를 처음 만들 때 주소를 저장해 둬서 결과를 다시 가져와도 옛 주소가 남는다 → 지금 faces.json 의 key 로 (12-04)
+    best = {c["id"]: _thumb(c.get("thumb_key")) for c in ep.faces}
     return Response({
         "tmdb": show, "cast": [_cast(c) for c in v.cast.all()],
-        "faces": [{"id": f.face_id, "thumb_url": f.thumb_url or None, "scene_count": f.scene_count,
+        "faces": [{"id": f.face_id, "thumb_url": best.get(f.face_id) or f.thumb_url or None, "scene_count": f.scene_count,
                    "score": f.score, "state": f.state, "cast": _cast(f.cast), "scenes": seen.get(f.face_id, []),
                    "samples": samples.get(f.face_id, [])}
                   for f in v.faces.select_related("cast")]})

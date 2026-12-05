@@ -2,6 +2,7 @@
 
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 from django.core.management import CommandError, call_command
 from django.test import TestCase
@@ -51,31 +52,44 @@ class SaveVideoTest(TestCase):
         v = outputs.save_video(self.out, "game_1080", "t", "ko")
         self.assertEqual(v.lol.header, HEADER)  # 이전 헤더를 둔다
 
+    def test_storage_down_is_command_error(self):
+        """MinIO 에 못 닿으면 traceback 대신 CommandError 한 줄 (코드 리뷰 12-04)."""
+        with mock.patch("domain.esport.management.commands.import_outputs.stored", side_effect=ConnectionError("연결 안 됨")):
+            with self.assertRaisesRegex(CommandError, "MinIO 를 읽지 못했습니다"):
+                call_command("import_outputs", "game_1080", stdout=open("/dev/null", "w"))
+
     def test_old_version_rejected(self):
         self.write({"schema_version": 1, "header": {"genre": "lol"}, "segments": []})
         with self.assertRaises(bundle.UnsupportedBundle):
             outputs.save_video(self.out, "game_1080", "t", "ko")
         self.write(bundles.lol(version="3.0.0"))  # LoL 앞자리는 2
         with self.assertRaises(CommandError):
-            call_command("import_outputs", "game_1080", "--outputs-dir", self.tmp.name, stdout=open("/dev/null", "w"))
+            call_command("import_outputs", "game_1080", stdout=open("/dev/null", "w"))
         self.assertFalse(Video.objects.exists())
+
+    def stored(self):
+        """import_outputs 가 MinIO 대신 임시 폴더를 읽게."""
+        from domain.common import bundle
+        return mock.patch("domain.esport.management.commands.import_outputs.stored",
+                          side_effect=lambda name: bundle.LocalSource(Path(self.tmp.name) / name))
 
     def test_import_outputs_records_match_set(self):
         self.write(bundles.lol(context=HEADER))
-        call_command("import_outputs", "game_1080", "--match", "32706", "--set", "2",
-                     "--outputs-dir", self.tmp.name, stdout=open("/dev/null", "w"))
+        with self.stored():
+            call_command("import_outputs", "game_1080", "--match", "32706", "--set", "2", stdout=open("/dev/null", "w"))
         v = Video.objects.get(work_name="game_1080")
         self.assertEqual((v.lol.opgg_match, v.lol.set_number, v.lol.header["match"]["set"]), (32706, 2, 2))
 
     def test_import_outputs_video_name(self):
         out = open("/dev/null", "w")
-        call_command("import_outputs", "game_1080", "--video", "game.mp4", "--outputs-dir", self.tmp.name, stdout=out)
+        self.enterContext(self.stored())
+        call_command("import_outputs", "game_1080", "--video", "game.mp4", stdout=out)
         v = Video.objects.get(work_name="game_1080")
         self.assertEqual((v.playback_name, v.video_name), ("game.mp4", ""))  # 재분석 대상(video_name)은 그대로
-        call_command("import_outputs", "game_1080", "--outputs-dir", self.tmp.name, stdout=out)
+        call_command("import_outputs", "game_1080", stdout=out)
         self.assertEqual(Video.objects.get(work_name="game_1080").playback_name, "game.mp4")  # 안 주면 그대로
         with self.assertRaises(CommandError):
-            call_command("import_outputs", "game_1080", "--video", "../x.mp4", "--outputs-dir", self.tmp.name, stdout=out)
+            call_command("import_outputs", "game_1080", "--video", "../x.mp4", stdout=out)
 
 
 class MatchInfoTest(TestCase):
