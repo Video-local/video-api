@@ -377,20 +377,22 @@ def game_line_added_remove(request, pk: int, added_id: int):
     return Response({"added_id": added_id, "removed": True})
 
 
-@extend_schema(tags=["games"], summary="13. 대사 검수 저장 (고친 문장, 통과·불통 verdict 또는 검수 O/X, 드라마 말한 사람 speaker, 고친 시간 start_sec·end_sec, 지움 표시 removed)")
+@extend_schema(tags=["games"], summary="13. 대사 검수 저장 (고친 문장, 통과·불통 verdict, 드라마 말한 사람 speaker, 고친 시간 start_sec·end_sec, 지움 표시 removed)")
 @api_view(["POST"])
 def game_line_review(request, pk: int, line_id: int):
     v = _video(pk)
     line = next((x for x in _lines(v) if x["id"] == line_id), None)
     if line is None:
         raise Http404("대사를 찾을 수 없습니다")
-    text, reviewed, speaker = request.data.get("text"), request.data.get("reviewed"), request.data.get("speaker")
+    if "reviewed" in request.data:  # 예전 O/X: 조용히 무시하면 예전 클라이언트가 통과로 저장된 줄 안다
+        raise ApiError("reviewed 는 12-06 부터 받지 않습니다 (verdict 를 보내세요)")
+    text, speaker = request.data.get("text"), request.data.get("speaker")
     has_verdict = "verdict" in request.data
     verdict = request.data.get("verdict")
     removed = request.data.get("removed")
     times = {k: request.data[k] for k in ("start_sec", "end_sec") if k in request.data}
-    if text is None and reviewed is None and speaker is None and not has_verdict and removed is None and not times:
-        raise ApiError("text · reviewed · verdict · speaker · start_sec · end_sec · removed 중 하나는 보내야 합니다")
+    if text is None and speaker is None and not has_verdict and removed is None and not times:
+        raise ApiError("text · verdict · speaker · start_sec · end_sec · removed 중 하나는 보내야 합니다")
     for k, x in times.items():  # null 이면 ASR 시간으로 되돌림
         if x is not None and (isinstance(x, bool) or not isinstance(x, (int, float)) or x < 0):
             raise ApiError(f"{k} 는 0 이상의 숫자 또는 null 입니다")
@@ -402,14 +404,10 @@ def game_line_review(request, pk: int, line_id: int):
         _speaker_ok(v, speaker)
     if text is not None and (not isinstance(text, str) or not text.strip()):
         raise ApiError("text 는 비어 있지 않은 문자열이어야 합니다")
-    if reviewed is not None and not isinstance(reviewed, bool):
-        raise ApiError("reviewed 는 true 또는 false 입니다")
     r = _review_of(v, line)  # 처음 검수하거나 asr 를 다시 돌려 원문이 바뀜 → 새로 시작
     if text is not None:
         text = text.strip()
         r.text = "" if text == line["text"] else text  # 원문과 같으면 안 고친 것
-    if reviewed is not None:  # 예전 O/X: O = 통과, X = 미검수
-        r.reviewed, r.verdict = reviewed, "pass" if reviewed else ""
     if has_verdict:  # 통과·불통 (12-04, 컷 검수와 같은 방식)
         r.verdict = verdict or ""
         r.reviewed = bool(r.verdict)
@@ -420,7 +418,9 @@ def game_line_review(request, pk: int, line_id: int):
     if times and reviews.span(line, r)[1] <= reviews.span(line, r)[0]:
         raise ApiError("end_sec 는 start_sec 보다 커야 합니다")
     if removed is not None:
-        r.removed = removed  # 되살려도 merged_into 는 남긴다 (되돌리기로 다시 지우면 '합침' 그대로, ui 가 앞 대사 끝·문장을 되돌림)
+        r.removed = removed
+        if not removed:  # 그냥 되살리기: 합친 기록도 지움 (앞 대사는 그대로. 앞 대사까지 되돌리려면 30번 풀기)
+            r.merged_into = r.pre_merge = None
     r.save()
     return Response({"id": line_id, "text": line["text"], "review": reviews.as_json(r)})
 
@@ -431,9 +431,15 @@ def _review_of(v: Video, line: dict, cur: dict[int, LineReview] | None = None) -
     if r is None:
         r = LineReview.objects.filter(video=v, line_id=line["id"]).first() or LineReview(video=v, line_id=line["id"])
         r.asr_text, r.text, r.reviewed, r.verdict, r.speaker = line["text"], "", False, "", ""
-        r.start_sec = r.end_sec = r.merged_into = None
+        r.start_sec = r.end_sec = r.merged_into = r.pre_merge = None
         r.removed = False
     return r
+
+
+def _lock_reviews(v: Video) -> None:
+    """합치기 · 풀기는 읽고 확인하고 저장하는 동안 이 영상의 검수 행을 잠근다 (탭 두 개 · 두 번 누르기).
+    sqlite 는 select_for_update 를 무시하지만 transaction_mode=IMMEDIATE 라 트랜잭션 시작에서 쓰기 잠금을 잡는다."""
+    list(LineReview.objects.select_for_update().filter(video=v).values_list("id", flat=True))
 
 
 @extend_schema(tags=["games"], summary="29. 대사를 다음 대사와 합치기 (잘려 나온 대사 잇기)")
@@ -442,37 +448,105 @@ def game_line_merge(request, pk: int, line_id: int):
     """앞 대사(line_id)에 지우지 않은 다음 ASR 대사(사람이 고친 시간 기준 순서)를 붙인다: 앞 대사 문장 = 두 문장,
     끝 = 다음 대사 끝, 말한 사람이 없으면 다음 대사 것. 다음 대사는 지움 표시(merged_into = 앞 대사 id).
     사이에 사람이 추가한 대사가 있거나 두 대사의 말한 사람이 다르면 400. 분석 결과는 그대로.
-    되돌리기: 다음 대사를 되살리면 ui 가 앞 대사의 끝 시간과 붙인 문장을 되돌린다."""
+    앞 대사의 원래 값과 합친 순서(seq)는 다음 대사 검수의 pre_merge 에 남겨 30번 풀기가 되돌린다."""
     v = _video(pk)
     lines = _lines(v)
-    cur = reviews.current(v, lines)
-    lines = sorted(lines, key=lambda x: (reviews.span(x, cur.get(x["id"]))[0], x["id"]))
-    i = next((k for k, x in enumerate(lines) if x["id"] == line_id), None)
-    if i is None:
-        raise Http404("대사를 찾을 수 없습니다")
-    a_line = lines[i]
-    a = _review_of(v, a_line, cur)
-    if a.removed:
-        raise ApiError("지운 대사에는 합칠 수 없습니다")
-    b_line = next((x for x in lines[i + 1:] if not (cur.get(x["id"]) and cur[x["id"]].removed)), None)
-    if b_line is None:
-        raise ApiError("합칠 다음 대사가 없습니다")
-    b = _review_of(v, b_line, cur)
-    a_start, b_start = reviews.span(a_line, a)[0], reviews.span(b_line, b)[0]
-    if v.lines_added.filter(start_sec__gt=a_start, start_sec__lt=b_start).exists():
-        raise ApiError("두 대사 사이에 추가한 대사가 있어 합칠 수 없습니다")
-    if a.speaker and b.speaker and a.speaker != b.speaker:
-        raise ApiError("말한 사람이 다른 대사는 합칠 수 없습니다")
-    text = f"{reviews.shown_text(a_line, a)} {reviews.shown_text(b_line, b)}".strip()
-    a.text = "" if text == a_line["text"] else text
-    a.end_sec = max(reviews.span(a_line, a)[1], reviews.span(b_line, b)[1])
-    a.speaker = a.speaker or b.speaker  # 다음 대사의 말한 사람이 voice 이름표에서 빠지지 않게
-    b.removed, b.merged_into = True, line_id
     with transaction.atomic():
+        _lock_reviews(v)
+        cur = reviews.current(v, lines)
+        lines = sorted(lines, key=lambda x: (reviews.span(x, cur.get(x["id"]))[0], x["id"]))
+        i = next((k for k, x in enumerate(lines) if x["id"] == line_id), None)
+        if i is None:
+            raise Http404("대사를 찾을 수 없습니다")
+        a_line = lines[i]
+        a = _review_of(v, a_line, cur)
+        if a.removed:
+            raise ApiError("지운 대사에는 합칠 수 없습니다")
+        b_line = next((x for x in lines[i + 1:] if not (cur.get(x["id"]) and cur[x["id"]].removed)), None)
+        if b_line is None:
+            raise ApiError("합칠 다음 대사가 없습니다")
+        b = _review_of(v, b_line, cur)
+        a_start, b_start = reviews.span(a_line, a)[0], reviews.span(b_line, b)[0]
+        if v.lines_added.filter(start_sec__gt=a_start, start_sec__lt=b_start).exists():
+            raise ApiError("두 대사 사이에 추가한 대사가 있어 합칠 수 없습니다")
+        if a.speaker and b.speaker and a.speaker != b.speaker:
+            raise ApiError("말한 사람이 다른 대사는 합칠 수 없습니다")
+        seq = 1 + max((r.pre_merge.get("seq", 0) for r in cur.values()
+                       if r.removed and r.merged_into == line_id and r.pre_merge), default=0)
+        before = {"text": a.text, "end_sec": a.end_sec, "speaker": a.speaker}
+        text = f"{reviews.shown_text(a_line, a)} {reviews.shown_text(b_line, b)}".strip()
+        a.text = "" if text == a_line["text"] else text
+        a.end_sec = max(reviews.span(a_line, a)[1], reviews.span(b_line, b)[1])
+        a.speaker = a.speaker or b.speaker  # 다음 대사의 말한 사람이 voice 이름표에서 빠지지 않게
+        b.removed, b.merged_into = True, line_id
+        b.pre_merge = {**before, "seq": seq, "merged_text": a.text, "merged_end": a.end_sec, "merged_speaker": a.speaker}
         a.save()
         b.save()
     return Response({"line": {"id": line_id, "text": a_line["text"], "review": reviews.as_json(a)},
                      "merged": {"id": b_line["id"], "text": b_line["text"], "review": reviews.as_json(b)}})
+
+
+def _mmss(sec: float) -> str:
+    return f"{int(sec // 60)}:{int(sec % 60):02d}"
+
+
+@extend_schema(tags=["games"], summary="30. 합친 대사 풀기 (29번 되돌리기)")
+@api_view(["POST"])
+def game_line_unmerge(request, pk: int, line_id: int):
+    """앞 대사에 합쳐져 지운 대사(line_id)를 되살리고 앞 대사를 합치기 전으로: 앞 대사의 문장 · 끝 시간 · 말한 사람이
+    합친 뒤 값 그대로면 합치기 전 값으로, 합친 뒤 사람이 또 고친 칸은 그대로 둔다. 두 대사를 한 번에 저장.
+    - 같은 앞 대사에 이 대사보다 나중에 합친 대사(pre_merge.seq 순)가 있거나 앞 대사가 다시 다른 대사에 합쳐져
+      있으면 400 (그냥 되살리면 문장이 두 번 보임, 메시지에 먼저 풀 대사 시간)
+    - 앞 대사(또는 그 검수)가 없으면(asr 를 다시 돌림) 그냥 되살린다 (응답 line 은 null)"""
+    v = _video(pk)
+    lines = _lines(v)
+    by = {x["id"]: x for x in lines}
+    if line_id not in by:
+        raise Http404("대사를 찾을 수 없습니다")
+    with transaction.atomic():
+        _lock_reviews(v)
+        cur = reviews.current(v, lines)
+        b_line = by[line_id]
+        b = cur.get(line_id)
+        if not (b and b.removed and b.merged_into):
+            raise ApiError("앞 대사에 합쳐진 대사가 아닙니다")
+        a_line = by.get(b.merged_into)
+        a = cur.get(a_line["id"]) if a_line else None  # 검수가 없거나 asr 를 다시 돌려 안 맞으면 되돌릴 것이 없음
+        merged = a is not None and bool(b.pre_merge)  # 29번은 늘 pre_merge 를 남긴다
+        if merged:
+            if a.removed and a.merged_into:
+                raise ApiError(f"앞 대사({_mmss(reviews.span(a_line, a)[0])})도 다른 대사에 합쳐져 있습니다. 그 합치기부터 푸세요")
+
+            later = sorted((x.pre_merge["seq"], reviews.span(by[i], x)[0]) for i, x in cur.items()
+                           if i != line_id and i in by and x.removed and x.merged_into == a_line["id"]
+                           and x.pre_merge and x.pre_merge["seq"] > b.pre_merge["seq"])
+            if later:  # 합친 순서(seq)로 나중 것부터
+                raise ApiError(f"이 대사보다 나중에 합친 대사({_mmss(later[-1][1])})부터 푸세요")
+            _restore_front(a_line, a, b)
+        b.removed, b.merged_into, b.pre_merge = False, None, None
+        if merged:
+            a.save()
+        b.save()
+    out = {"merged": {"id": line_id, "text": b_line["text"], "review": reviews.as_json(b)}}
+    out["line"] = {"id": a_line["id"], "text": a_line["text"], "review": reviews.as_json(a)} if a is not None else None
+    return Response(out)
+
+
+def _restore_front(a_line: dict, a: LineReview, b: LineReview) -> None:
+    """앞 대사 a 를 합치기 전으로 (합친 뒤 값 그대로인 칸만)."""
+    merged_end = a.end_sec
+    pm = b.pre_merge
+    if a.text == pm["merged_text"]:
+        a.text = pm["text"]
+    if a.end_sec == pm["merged_end"]:
+        a.end_sec = pm["end_sec"]
+    if a.speaker == pm["merged_speaker"]:
+        a.speaker = pm["speaker"]
+    valid = lambda: reviews.span(a_line, a)[1] > reviews.span(a_line, a)[0]
+    if not valid():
+        a.end_sec = None  # 되돌린 끝이 (그 뒤 고친) 시작보다 앞이면 ASR 끝
+    if not valid():
+        a.end_sec = merged_end  # ASR 끝도 시작보다 앞이면 합친 뒤 끝 그대로 (13번이 거절하는 끝 <= 시작을 만들지 않음)
 
 
 @extend_schema(tags=["games"], summary="19. 장면 전환 검수·수정 목록 (+ 추가한 전환)")

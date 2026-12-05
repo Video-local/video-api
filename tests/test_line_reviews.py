@@ -28,25 +28,26 @@ class LineReviewTest(TestCase):
 
     def test_edit_and_mark(self):
         self.assertIsNone(self.lines()[1]["review"])
-        r = self.post(1, {"text": " 케리아 좋아요 ", "reviewed": True}).json()
+        r = self.post(1, {"text": " 케리아 좋아요 ", "verdict": "pass"}).json()
         self.assertEqual(r["review"]["text"], "케리아 좋아요")
         self.assertTrue(r["review"]["reviewed"])
         line = self.lines()[1]
         self.assertEqual(line["text"], "캐리아 좋아요")  # 원문은 그대로
         self.assertEqual(line["review"]["text"], "케리아 좋아요")
-        # 표시만 바꾸면 고친 문장은 남는다
-        self.assertFalse(self.post(1, {"reviewed": False}).json()["review"]["reviewed"])
+        # 판정만 지우면 고친 문장은 남는다
+        self.assertFalse(self.post(1, {"verdict": None}).json()["review"]["reviewed"])
         self.assertEqual(self.lines()[1]["review"]["text"], "케리아 좋아요")
         # 원문과 같은 문장을 보내면 안 고친 것으로
         self.assertIsNone(self.post(1, {"text": "캐리아 좋아요"}).json()["review"]["text"])
 
     def test_verdict_pass_fail(self):
-        """통과·불통 (12-04, 컷 검수와 같은 방식). 예전 O 는 통과, X 는 미검수."""
+        """통과·불통 (12-04, 컷 검수와 같은 방식). 예전 O 는 통과로 읽고, reviewed 는 12-06 부터 받지 않는다."""
         r = self.post(1, {"verdict": "fail"}).json()["review"]
         self.assertEqual((r["verdict"], r["reviewed"]), ("fail", True))
         r = self.post(1, {"verdict": None}).json()["review"]
         self.assertEqual((r["verdict"], r["reviewed"]), (None, False))
-        self.assertEqual(self.post(2, {"reviewed": True}).json()["review"]["verdict"], "pass")
+        self.assertEqual(self.post(2, {"reviewed": True}).status_code, 400)  # 예전 O/X 는 안 받음 (보낸 칸 없음)
+        self.post(2, {"verdict": "pass"})
         LineReview.objects.filter(line_id=2).update(verdict="")  # 12-04 전에 O 로 저장한 것
         self.assertEqual(self.lines()[2]["review"]["verdict"], "pass")
         self.assertEqual(self.post(1, {"verdict": "ok"}).status_code, 400)
@@ -54,17 +55,17 @@ class LineReviewTest(TestCase):
     def test_errors(self):
         self.assertEqual(self.post(1, {}).status_code, 400)
         self.assertEqual(self.post(1, {"text": "  "}).status_code, 400)
-        self.assertEqual(self.post(1, {"reviewed": "yes"}).status_code, 400)
-        self.assertEqual(self.post(99, {"reviewed": True}).status_code, 404)
-        self.assertEqual(self.client.post(f"/games/{self.v.id + 1}/lines/1/review", {"reviewed": True},
+        self.assertEqual(self.post(1, {"removed": "yes"}).status_code, 400)
+        self.assertEqual(self.post(99, {"verdict": "pass"}).status_code, 404)
+        self.assertEqual(self.client.post(f"/games/{self.v.id + 1}/lines/1/review", {"verdict": "pass"},
                                           content_type="application/json").status_code, 404)
 
     def test_asr_rerun_drops_stale_review(self):
-        self.post(2, {"text": "티원 승리", "reviewed": True})
+        self.post(2, {"text": "티원 승리", "verdict": "pass"})
         self.v.results = asr([LINES[0], {**LINES[1], "text": "티원이 승리"}])
         self.v.save()
         self.assertIsNone(self.lines()[2]["review"])  # 원문이 바뀌어 쓰지 않음
-        r = self.post(2, {"reviewed": True}).json()["review"]  # 다시 검수하면 새로 시작
+        r = self.post(2, {"verdict": "pass"}).json()["review"]  # 다시 검수하면 새로 시작
         self.assertIsNone(r["text"])
         self.assertEqual(LineReview.objects.get(video=self.v, line_id=2).asr_text, "티원이 승리")
 
@@ -147,8 +148,94 @@ class LineEditTest(TestCase):
         self.assertEqual(self.post("1/merge").status_code, 400)  # 다음 대사가 없음 (2번은 지움)
         self.assertEqual(self.post("2/merge").status_code, 400)  # 지운 대사
         self.assertEqual(self.post("9/merge").status_code, 404)
-        b = self.post("2/review", {"removed": False}).json()["review"]  # 되살려도 합친 기록은 남음 (되돌리기로 다시 지울 때)
-        self.assertEqual((b["removed"], b["merged_into"]), (False, 1))
+        b = self.post("2/review", {"removed": False}).json()["review"]  # 그냥 되살리면 합친 기록도 지움 (앞 대사는 그대로)
+        self.assertEqual((b["removed"], b["merged_into"]), (False, None))
+        self.assertEqual(self.lines()[1]["review"]["end_sec"], 52.0)
+
+    def test_unmerge_restores_before(self):
+        self.post("1/review", {"text": "케리아 좋아요", "end_sec": 13.0})  # 합치기 전에 사람이 끝을 고쳐 둠
+        self.post("1/merge")
+        r = self.post("2/unmerge")
+        self.assertEqual(r.status_code, 200)
+        a, b = r.json()["line"]["review"], r.json()["merged"]["review"]
+        self.assertEqual((a["text"], a["end_sec"], a["speaker"]), ("케리아 좋아요", 13.0, None))
+        self.assertEqual((b["removed"], b["merged_into"]), (False, None))
+        self.assertEqual(self.post("2/unmerge").status_code, 400)  # 이미 풂
+        self.assertEqual(self.post("1/unmerge").status_code, 400)  # 합쳐진 대사가 아님
+        self.assertEqual(self.post("9/unmerge").status_code, 404)
+
+    def test_unmerge_keeps_later_edits(self):
+        self.post("1/merge")
+        self.post("1/review", {"text": "고친 문장"})  # 합친 뒤 문장을 또 고침
+        a = self.post("2/unmerge").json()["line"]["review"]
+        self.assertEqual((a["text"], a["end_sec"]), ("고친 문장", None))  # 문장은 그대로, 늘린 끝만 되돌림
+
+    def test_unmerge_takes_back_speaker(self):
+        from domain.drama.models import Cast
+
+        Cast.objects.create(game=self.v, tmdb_person_id=7, actor="가", role="가")
+        self.post("2/review", {"speaker": "char-7"})
+        self.post("1/merge")
+        self.assertIsNone(self.post("2/unmerge").json()["line"]["review"]["speaker"])
+
+    def test_unmerge_later_first(self):
+        self.v.results = asr(LINES + [{"id": 3, "start_sec": 60.0, "end_sec": 61.0, "speaker": None, "language": "ko", "text": "셋"}])
+        self.v.save()
+        self.post("1/merge")
+        self.post("1/merge")  # 1 ← 2 ← 3
+        self.assertEqual(self.post("2/unmerge").status_code, 400)  # 3 부터
+        self.assertEqual(self.post("3/unmerge").json()["line"]["review"]["text"], "캐리아 좋아요 티언 승리")
+        a = self.post("2/unmerge").json()["line"]["review"]
+        self.assertEqual((a["text"], a["end_sec"]), (None, None))  # 처음 그대로
+
+    def test_unmerge_chain_refused(self):
+        self.v.results = asr(LINES + [{"id": 3, "start_sec": 60.0, "end_sec": 61.0, "speaker": None, "language": "ko", "text": "셋"}])
+        self.v.save()
+        self.post("2/merge")  # 2 ← 3
+        self.post("1/merge")  # 1 ← 2
+        r = self.post("3/unmerge")
+        self.assertEqual(r.status_code, 400)  # 바깥 1 ← 2 부터
+        self.assertIn("0:50", r.json()["error"])
+        self.assertEqual(self.post("2/unmerge").status_code, 200)
+        self.assertEqual(self.post("3/unmerge").json()["line"]["review"]["text"], None)
+
+    def test_unmerge_same_start_uses_merge_order(self):
+        self.v.results = asr(LINES + [{"id": 3, "start_sec": 50.0, "end_sec": 51.0, "speaker": None, "language": "ko", "text": "셋"}])
+        self.v.save()
+        self.post("1/merge")  # 1 ← 2 (같은 시작이면 id 순)
+        self.post("1/merge")  # 1 ← 3
+        self.assertEqual(self.post("2/unmerge").status_code, 400)
+        self.assertEqual(self.post("3/unmerge").status_code, 200)
+
+    def test_unmerge_front_gone(self):
+        self.post("1/merge")
+        self.v.results = asr([LINES[1]])  # asr 를 다시 돌려 1번이 없어짐
+        self.v.save()
+        r = self.post("2/unmerge").json()
+        self.assertIsNone(r["line"])
+        self.assertFalse(r["merged"]["review"]["removed"])
+
+    def test_unmerge_follows_merge_order(self):
+        self.v.results = asr(LINES + [{"id": 3, "start_sec": 30.0, "end_sec": 31.0, "speaker": None, "language": "ko", "text": "셋"}])
+        self.v.save()
+        self.post("3/review", {"removed": True})  # 3 을 그냥 지움
+        self.post("1/merge")  # 1 ← 2
+        self.post("3/review", {"removed": False})
+        self.post("1/merge")  # 1 ← 3 (시작은 3 이 2 보다 앞이지만 나중에 합침)
+        r = self.post("2/unmerge")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("0:30", r.json()["error"])
+        self.assertEqual(self.post("3/unmerge").json()["line"]["review"]["text"], "캐리아 좋아요 티언 승리")
+        self.assertIsNone(self.post("2/unmerge").json()["line"]["review"]["text"])
+
+    def test_unmerge_never_leaves_end_before_start(self):
+        self.post("1/merge")  # 1 은 10~52
+        self.post("1/review", {"start_sec": 30.0})  # 합친 뒤 시작을 ASR 끝(12) 뒤로
+        a = self.post("2/unmerge").json()["line"]["review"]
+        self.assertEqual((a["start_sec"], a["end_sec"]), (30.0, 52.0))  # ASR 끝 12 로 돌리면 끝 < 시작이라 합친 뒤 끝 그대로
+
+    def test_reviewed_rejected_even_with_other_field(self):
+        self.assertEqual(self.post("1/review", {"text": "x", "reviewed": True}).status_code, 400)
 
     def test_merge_follows_fixed_time(self):
         self.v.results = asr(LINES + [{"id": 3, "start_sec": 30.0, "end_sec": 31.0, "speaker": None, "language": "ko", "text": "셋"}])

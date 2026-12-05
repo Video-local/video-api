@@ -61,6 +61,8 @@ class LineReview(models.Model):
     - start_sec · end_sec: 사람이 고친 시간 (비면 ASR 시간 그대로, 12-04)
     - removed: 지움 표시 (ASR 결과는 그대로, 화면에서 흐리게 · voice 이름표에서 빠짐, 12-04)
     - merged_into: 앞 대사에 합쳐져 지워졌으면 그 대사 id (29번, 12-04)
+    - pre_merge: 합칠 때 앞 대사의 원래 값 · 합친 순서 · 합친 뒤 값 {text, end_sec, speaker, seq, merged_text, merged_end, merged_speaker}.
+      풀 때(30번) 앞 대사의 칸이 합친 뒤 값 그대로면 원래 값으로 되돌린다 (12-05)
     """
 
     video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name="reviews")
@@ -75,6 +77,7 @@ class LineReview(models.Model):
     end_sec = models.FloatField(null=True, blank=True)
     removed = models.BooleanField(default=False)
     merged_into = models.PositiveIntegerField(null=True, blank=True)
+    pre_merge = models.JSONField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

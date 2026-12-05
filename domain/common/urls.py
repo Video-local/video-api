@@ -11,6 +11,7 @@ urlpatterns = [
     path("games/<int:pk>/lines", games.game_lines),                                        # GET 대사 + 그 시점 화면 정보 + 검수 (4번)
     path("games/<int:pk>/lines/<int:line_id>/review", games.game_line_review),             # POST 대사 검수 저장: 고친 문장 · 통과·불통 · 시간 · 지움 (13번)
     path("games/<int:pk>/lines/<int:line_id>/merge", games.game_line_merge),               # POST 다음 대사와 합치기 (29번)
+    path("games/<int:pk>/lines/<int:line_id>/unmerge", games.game_line_unmerge),           # POST 합친 대사 풀기 (30번)
     # POST games/<pk>/lines 는 대사 추가 (26번, 위 4번과 같은 경로)
     path("games/<int:pk>/lines/added/<int:added_id>", games.game_line_added),              # POST 추가한 대사 고치기 (27번)
     path("games/<int:pk>/lines/added/<int:added_id>/remove", games.game_line_added_remove),  # POST 추가한 대사 지우기 (28번)
