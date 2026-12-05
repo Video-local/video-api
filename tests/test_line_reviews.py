@@ -147,8 +147,34 @@ class LineEditTest(TestCase):
         self.assertEqual(self.post("1/merge").status_code, 400)  # 다음 대사가 없음 (2번은 지움)
         self.assertEqual(self.post("2/merge").status_code, 400)  # 지운 대사
         self.assertEqual(self.post("9/merge").status_code, 404)
-        b = self.post("2/review", {"removed": False}).json()["review"]  # 되살리면 합친 기록도 지움
-        self.assertEqual((b["removed"], b["merged_into"]), (False, None))
+        b = self.post("2/review", {"removed": False}).json()["review"]  # 되살려도 합친 기록은 남음 (되돌리기로 다시 지울 때)
+        self.assertEqual((b["removed"], b["merged_into"]), (False, 1))
+
+    def test_merge_follows_fixed_time(self):
+        self.v.results = asr(LINES + [{"id": 3, "start_sec": 30.0, "end_sec": 31.0, "speaker": None, "language": "ko", "text": "셋"}])
+        self.v.save()
+        self.post("3/review", {"start_sec": 60.0, "end_sec": 61.0})  # 3번을 2번 뒤로 옮김 → 1번 다음은 2번
+        self.assertEqual(self.post("1/merge").json()["merged"]["id"], 2)
+
+    def test_merge_refused(self):
+        from domain.drama.models import Cast
+
+        Cast.objects.create(game=self.v, tmdb_person_id=7, actor="가", role="가")
+        Cast.objects.create(game=self.v, tmdb_person_id=8, actor="나", role="나")
+        self.post("1/review", {"speaker": "char-7"})
+        self.post("2/review", {"speaker": "char-8"})
+        self.assertEqual(self.post("1/merge").status_code, 400)  # 말한 사람이 다름
+        self.post("2/review", {"speaker": ""})
+        self.client.post(f"/games/{self.v.id}/lines", {"start_sec": 30.0, "text": "사이"}, content_type="application/json")
+        self.assertEqual(self.post("1/merge").status_code, 400)  # 사이에 추가한 대사
+        self.assertFalse(LineReview.objects.filter(video=self.v, line_id=2, removed=True).exists())
+
+    def test_merge_takes_next_speaker(self):
+        from domain.drama.models import Cast
+
+        Cast.objects.create(game=self.v, tmdb_person_id=7, actor="가", role="가")
+        self.post("2/review", {"speaker": "char-7"})
+        self.assertEqual(self.post("1/merge").json()["line"]["review"]["speaker"], "char-7")
 
     def test_removed_and_moved_in_voice_labels(self):
         from domain.common import bundle
