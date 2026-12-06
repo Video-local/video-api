@@ -222,6 +222,20 @@ def lines(data: dict | None) -> list[dict]:
     return sorted(out, key=lambda x: (x["start_sec"], x["id"]))
 
 
+def fixed_lines(data: dict | None) -> list[dict]:
+    """검수를 적용한 대사 그대로 [{id, start_sec, end_sec, text, speaker, ...}] 시작 시각 순 (lines() 와 달리 ASR 원래 값으로 되돌리지 않는다):
+    고친 문장 · 시간, 지운 대사는 없고, 사람이 추가한 대사(source human, id 는 드라마 "added-3" · LoL -3)도 있다.
+    검수 화면이 아니라 결과를 쓰는 곳(23번 등장 구간 등)이 쓴다. id 는 analyzer 값 그대로."""
+    out = []
+    for c in cuts(data):
+        raw = c["fields"].get("lines")
+        if raw is None:
+            raw = [{"id": n["id"], **n["fields"]} for n in c.get("children") or [] if n.get("type") == "line"]
+        out += [{**{k: v for k, v in ln.items() if k not in ("from_sec", "to_sec")},
+                 "start_sec": ln["from_sec"], "end_sec": ln["to_sec"]} for ln in raw]
+    return sorted(out, key=lambda x: x["start_sec"])
+
+
 def duration(data: dict | None) -> float | None:
     """분석한 영상 끝 시각 (드라마 header.video.range.to_sec, LoL header.range.to_sec)."""
     h = header(data)

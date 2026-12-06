@@ -98,6 +98,20 @@ class CharactersTest(TestCase):
         r = self.client.get(f"/games/{self.v.id}/characters").json()
         self.assertIn("scenes", r["faces"][0])
 
+    def test_appearances_use_reviewed_lines(self):
+        """등장 구간 대사는 검수 적용본 그대로: 고친 문장, 지운 대사는 안 셈, 사람이 추가한 대사는 셈 (ASR 원래 값으로 되돌리지 않는다)."""
+        from domain.drama.appearances import appearances
+        data = bundles.drama(lines=[], duration=10.0)
+        data["segments"][0]["fields"]["characters"] = [{"id": "char-1", "name": None}]
+        data["segments"][0]["children"] = [
+            {"id": "line-1", "type": "line", "fields": {"from_sec": 1.0, "to_sec": 2.0, "text": "고친 문장",
+                                                        "asr": {"text": "원래 문장", "from_sec": 1.0, "to_sec": 2.0}}},
+            {"id": "added-3", "type": "line", "fields": {"from_sec": 4.0, "to_sec": 5.0, "text": "추가", "source": "human", "added_id": 3,
+                                                         "speaker": {"id": "char-1", "source": "human", "score": 1.0}}}]
+        data["header"]["review"] = {"removed_lines": [{"id": "line-2", "from_sec": 3.0, "to_sec": 3.5, "text": "지운 대사"}]}
+        got = appearances(data)["char-1"]
+        self.assertEqual(got, [{"start_sec": 0.0, "end_sec": 10.0, "lines": 2, "speaks": 1, "text": "고친 문장"}])
+
     def test_face_thumbs_go_to_storage(self):
         """장면별 얼굴 썸네일: analyzer 가 MinIO raw/<이름>/<실행>/faces/ 에 올려 둔 것의 key 를 DB 에, 23번은 공개 URL (12-04)."""
         from domain.common import bundle, outputs
