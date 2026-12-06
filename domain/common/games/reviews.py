@@ -37,7 +37,7 @@ def job_review(v: Video) -> dict:
     """analyzer 요청 context.review: 지금 사람 검수 전체 (analyzer pipeline/review.py 형식, 12-06).
     analyzer 가 analyzer.json 을 만들 때 한 번에 적용하고 뒤 단계(vlm · voice · highlights · context · shorts)가 그것을 읽는다.
     대사 검수는 ASR 원문(asr_text)과 같이 보내 analyzer 가 원문이 바뀐 대사(asr 다시 실행)의 수정은 건너뛴다.
-    판정(verdict)만 한 검수는 analyzer 가 쓰지 않아 뺀다."""
+    판정(verdict)만 한 검수는 analyzer 가 쓰지 않아 뺀다. faces: 사람이 다른 배우로 고친 얼굴 묶음 (드라마 24번) · 컷에서 뺀 얼굴 (31번)."""
     from domain.common.games import cuts
 
     lines = [{"line_id": r.line_id, "asr_text": r.asr_text, "text": r.text or None, "start_sec": r.start_sec,
@@ -46,7 +46,22 @@ def job_review(v: Video) -> dict:
              if r.text or r.start_sec is not None or r.end_sec is not None or r.removed or r.speaker]
     added = [{"added_id": a.id, "start_sec": a.start_sec, "end_sec": a.end_sec, "text": a.text, "speaker": a.speaker or None}
              for a in v.lines_added.all()]
-    return {"cut_fixes": cuts.job_fixes(v), "lines": lines, "added": added}
+    return {"cut_fixes": cuts.job_fixes(v), "lines": lines, "added": added, "faces": _face_fixes(v)}
+
+
+def _face_fixes(v: Video) -> list[dict]:
+    """사람이 고친 등장인물 (드라마) [{face_id, person_id, removed}]: 얼굴 묶음(char-<원래 배우 id>)마다
+    person_id = 24번에서 다른 배우로 바꿨으면 그 배우 id (아니면 null), removed = 31번에서 뺀 컷 구간 [[시작, 끝]].
+    둘 다 없으면(같은 배우로 확정만 함) analyzer 에 보낼 것이 없어 뺀다 (12-06)."""
+    from domain.drama.models import FaceState
+
+    out = []
+    for f in v.faces.select_related("cast").order_by("face_id"):
+        moved = f.state == FaceState.FIXED and f.cast is not None and f.face_id != f"char-{f.cast.tmdb_person_id}"
+        if moved or f.removed_cuts:
+            out.append({"face_id": f.face_id, "person_id": f.cast.tmdb_person_id if moved else None,
+                        "removed": f.removed_cuts})
+    return out
 
 
 def added_json(a) -> dict:

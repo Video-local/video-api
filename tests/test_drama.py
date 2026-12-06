@@ -53,6 +53,44 @@ class CharactersTest(TestCase):
         abc = self.client.post(f"/games/{self.v.id}/characters/char-1", {"cast_id": "abc"}, content_type="application/json")
         self.assertEqual(abc.status_code, 400)
 
+    def test_review_goes_to_fix(self):
+        """다른 배우로 고친 얼굴만 검수 묶음 faces 로 analyzer 에 (같은 배우로 확정은 뺌), 고치면 적용본을 다시 만든다 (12-06)."""
+        from unittest import mock
+
+        from domain.common.games import fix, reviews
+        r = self.client.get(f"/games/{self.v.id}/characters").json()
+        cast1 = r["cast"][0]["id"]
+        with mock.patch.object(fix, "schedule") as schedule:
+            self.client.post(f"/games/{self.v.id}/characters/char-1", {}, content_type="application/json")  # 같은 배우로 확정
+            self.client.post(f"/games/{self.v.id}/characters/char-2", {"cast_id": cast1}, content_type="application/json")
+        self.assertEqual(schedule.call_count, 2)
+        self.assertEqual(reviews.job_review(self.v)["faces"], [{"face_id": "char-2", "person_id": 1, "removed": []}])
+        faces = self.client.get(f"/games/{self.v.id}/characters").json()["faces"]
+        self.assertEqual([f["cast"]["char_id"] for f in faces], ["char-1", "char-1"])  # 장면은 고친 배우(char-1) 기준으로 찾는다
+
+    def test_remove_face_from_cut(self):
+        """31번: 얼굴이 없는 컷에 잡힌 얼굴을 그 컷 구간에서 빼고(검수 묶음 faces removed) 되살린다. 바뀔 때만 적용본을 다시 만든다."""
+        from unittest import mock
+
+        from domain.common.games import fix, reviews
+        url = f"/games/{self.v.id}/characters/char-1/cuts"
+        post = lambda body: self.client.post(url, body, content_type="application/json")
+        with mock.patch.object(fix, "schedule") as schedule:
+            self.assertEqual(post({"start_sec": 10, "end_sec": 14.5}).json(), {"id": "char-1", "removed_cuts": [[10.0, 14.5]]})
+            post({"start_sec": 10, "end_sec": 14.5})  # 이미 뺀 구간: 그대로
+            post({"start_sec": 0, "end_sec": 3})
+        self.assertEqual(schedule.call_count, 2)
+        self.assertEqual(reviews.job_review(self.v)["faces"], [{"face_id": "char-1", "person_id": None, "removed": [[0.0, 3.0], [10.0, 14.5]]}])
+        faces = self.client.get(f"/games/{self.v.id}/characters").json()["faces"]
+        self.assertEqual(faces[0]["removed_cuts"], [[0.0, 3.0], [10.0, 14.5]])
+        post({"start_sec": 0, "end_sec": 3, "removed": False})
+        post({"start_sec": 10, "end_sec": 14.5, "removed": False})
+        self.assertEqual(reviews.job_review(self.v)["faces"], [])
+        self.assertEqual(post({"start_sec": 5, "end_sec": 5}).status_code, 400)
+        self.assertEqual(post({"start_sec": "a", "end_sec": 5}).status_code, 400)
+        self.assertEqual(self.client.post(f"/games/{self.v.id}/characters/char-9/cuts", {"start_sec": 0, "end_sec": 1},
+                                          content_type="application/json").status_code, 404)
+
     def test_no_faces_yet(self):
         self.v.results, self.v.run_log = {}, []
         self.v.save()

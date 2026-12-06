@@ -176,7 +176,7 @@ class GenreJobTest(TestCase):
         args = start.call_args.args
         self.assertEqual(args[2], drama_stages)
         # 드라마 요청: 작품 이름·회차만. 출연진·배우 사진·이름 교정·장면 나누기 설정은 analyzer 가 장르로 정한다
-        self.assertEqual((args[3], args[4]), ("drama", {"tmdb_query": "작품", "episode": 1, "review": {"cut_fixes": [], "lines": [], "added": []}}))
+        self.assertEqual((args[3], args[4]), ("drama", {"tmdb_query": "작품", "episode": 1, "review": {"cut_fixes": [], "lines": [], "added": [], "faces": []}}))
         v = Video.objects.get()
         v.analyze_status = "done"
         v.save()
@@ -194,7 +194,7 @@ class GenreJobTest(TestCase):
         self.assertEqual(self.post(genre="drama", episode=2).status_code, 201)
         args = start.call_args.args
         self.assertEqual(args[2], ["preprocess", "segments", "asr", "subtitles", "characters", "voice", "vlm", "highlights"])  # 작품 이름을 모르면 header 는 뺀다
-        self.assertEqual(args[4], {"tmdb_query": None, "episode": 2, "review": {"cut_fixes": [], "lines": [], "added": []}})
+        self.assertEqual(args[4], {"tmdb_query": None, "episode": 2, "review": {"cut_fixes": [], "lines": [], "added": [], "faces": []}})
 
     def test_title_change_adds_header(self):  # 코드 리뷰 7번
         from domain.drama.models import DramaEpisode

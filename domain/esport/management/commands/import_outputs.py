@@ -52,7 +52,7 @@ class Command(BaseCommand):
             except bundle.MissingFix:
                 # 검수 적용본이 없는 예전 실행: analyzer 에 빈 검수로 적용본을 만들게 하고 다시 읽는다 (처음 넣는 영상은 DB 검수가 없다)
                 self.stdout.write("검수 적용본(analyzer_fix.json)이 없어 analyzer 에 만들게 합니다")
-                analyzer.rebuild_bundle(work_name, {"cut_fixes": [], "lines": [], "added": []})
+                analyzer.rebuild_bundle(work_name, {"cut_fixes": [], "lines": [], "added": [], "faces": []})
                 video = save_video(stored(work_name), work_name, title or work_name, lang, lol=lol, fix_review="", **extra)
         except bundle.UnsupportedBundle as e:
             raise CommandError(str(e)) from e

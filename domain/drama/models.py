@@ -52,6 +52,8 @@ class Face(models.Model):
     cast = models.ForeignKey(Cast, null=True, blank=True, on_delete=models.SET_NULL)
     score = models.FloatField(null=True, blank=True)  # analyzer 가 준 닮은 정도 0~1
     state = models.CharField(max_length=10, choices=FaceState.choices, default=FaceState.NONE)
+    # 사람이 뺀 구간 [[시작, 끝], ...]: 이 컷 구간에서는 이 얼굴 묶음이 아님 (31번, 12-06). analyzer 가 그 구간의 얼굴 검출을 뺀다
+    removed_cuts = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["face_id"]

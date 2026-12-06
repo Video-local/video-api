@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from core.exceptions import ApiError, get_or_404
 from config import storage
 from domain.common import runlog
+from domain.common.games import fix
 from domain.common.models import Video
 from domain.drama.appearances import appearances
 from domain.drama.models import Cast, DramaEpisode, Face, FaceState
@@ -74,8 +75,8 @@ def game_characters(request, pk: int):
     return Response({
         "tmdb": show, "cast": [_cast(c) for c in v.cast.all()],
         "faces": [{"id": f.face_id, "thumb_url": best.get(f.face_id) or f.thumb_url or None, "scene_count": f.scene_count,
-                   "score": f.score, "state": f.state, "cast": _cast(f.cast), "scenes": seen.get(f.face_id, []),
-                   "samples": samples.get(f.face_id, [])}
+                   "score": f.score, "state": f.state, "cast": _cast(f.cast), "scenes": seen.get(_cast(f.cast)["char_id"] if f.cast else f.face_id, []),
+                   "samples": samples.get(f.face_id, []), "removed_cuts": f.removed_cuts}
                   for f in v.faces.select_related("cast")]})
 
 
@@ -83,6 +84,7 @@ def game_characters(request, pk: int):
 @api_view(["POST"])
 def game_character_review(request, pk: int, face_id: str):
     v = _drama(pk)
+    _load_faces(v)  # 23번을 아직 안 불렀어도 얼굴 행을 만든다
     face = Face.objects.filter(game=v, face_id=face_id).first()
     if face is None:
         raise ApiError(f"얼굴이 없습니다: {face_id}", 404)
@@ -102,4 +104,36 @@ def game_character_review(request, pk: int, face_id: str):
         raise ApiError("맞춘 배우가 없어 확정할 수 없습니다. cast_id 를 주세요")
     face.state = FaceState.FIXED
     face.save(update_fields=["cast", "state"])
+    fix.schedule(v)  # 다른 배우로 고쳤으면 검수 적용본의 장면 인물 · 말한 사람이 바뀐다 (12-06)
     return Response({"id": face.face_id, "state": face.state, "cast": _cast(face.cast)})
+
+
+@extend_schema(tags=["drama"], summary="31. 이 컷에서 얼굴 빼기·되살리기 {start_sec, end_sec, removed}")
+@api_view(["POST"])
+def game_character_cut(request, pk: int, face_id: str):
+    """얼굴이 없는 컷에 이 얼굴 묶음이 잡혔을 때 (다른 사람 · 잘못 찾은 얼굴): 그 컷 구간 [start_sec, end_sec) 에서 이 얼굴을 뺀다.
+    removed false 면 그 구간을 되살린다. 검수 적용본에서 그 구간의 장면 인물 · 화면 인물 · 얼굴로 정한 말한 사람이 빠진다 (12-06).
+    얼굴 묶음 전체의 배우는 24번."""
+    v = _drama(pk)
+    _load_faces(v)  # 23번을 아직 안 불렀어도 얼굴 행을 만든다
+    face = Face.objects.filter(game=v, face_id=face_id).first()
+    if face is None:
+        raise ApiError(f"얼굴이 없습니다: {face_id}", 404)
+    d = request.data
+    try:
+        a, b = round(float(d.get("start_sec")), 3), round(float(d.get("end_sec")), 3)
+    except (TypeError, ValueError) as e:
+        raise ApiError("start_sec · end_sec 는 숫자여야 합니다") from e
+    if not 0 <= a < b:
+        raise ApiError("start_sec 는 0 이상이고 end_sec 보다 작아야 합니다")
+    removed = d.get("removed", True)
+    if not isinstance(removed, bool):
+        raise ApiError("removed 는 true 또는 false 입니다")
+    spans = [s for s in face.removed_cuts if s != [a, b]]
+    if removed:
+        spans = sorted(spans + [[a, b]])
+    if spans != face.removed_cuts:
+        face.removed_cuts = spans
+        face.save(update_fields=["removed_cuts"])
+        fix.schedule(v)
+    return Response({"id": face.face_id, "removed_cuts": face.removed_cuts})
