@@ -1,57 +1,63 @@
 # video-api
 
-LoL 중계와 드라마에서 볼 장면을 골라 숏폼을 만드는 프로젝트의 **백엔드 (Django + DRF)**. 분석을 analyzer 에 맡기고 결과를 MinIO 에서 읽어 저장하고, 사람 검수(대사·장면 전환)를 받고, 장면 검색(문장 → 장면)을 하고, 숏폼 렌더를 analyzer 에 맡긴다.
+하이라이트 스튜디오의 **백엔드**입니다. 분석을 analyzer에 맡기고 결과를 저장하며, 사람 검수를 받고, 문장으로 장면을 찾고, 숏폼 렌더를 요청합니다.
 
-**하지 않는 일**: 영상 분석, op.gg · Data Dragon · TMDB 호출, 분석용 LLM 호출은 analyzer 가 한다. api 가 부르는 LLM 은 장면 검색(사용자 요청에 바로 답하는 것) 하나. 화면은 video-ui.
+![Django](https://img.shields.io/badge/Django-092E20?style=flat&logo=django&logoColor=white)
+![DRF](https://img.shields.io/badge/DRF-A30000?style=flat&logo=django&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)
+![MinIO](https://img.shields.io/badge/MinIO-C72E49?style=flat&logo=minio&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker%20Compose-2496ED?style=flat&logo=docker&logoColor=white)
+![Gemini](https://img.shields.io/badge/Gemini-8E75B2?style=flat&logo=googlegemini&logoColor=white)
 
-## 세 레포
-| 레포 | 역할 | 포트 |
-|---|---|---|
-| [video-analyzer](https://github.com/Video-local/video-analyzer) | 분석 파이프라인 (영상 → 경기 데이터 → 숏폼 렌더), FastAPI | :8001 |
-| **video-api** (여기) | 저장 · 검수 · 숏폼 요청, ui 에 데이터 제공 | :8002 |
-| [video-ui](https://github.com/Video-local/video-ui) | 화면 (Django 템플릿, DB 없음) | :8000 |
+- **기간**: 2026.11 ~ 진행 중 · 개인 프로젝트
+- **테스트**: 160개
 
-ui → api → analyzer 순서로만 부른다. 세 레포를 같이 띄우는 `docker-compose.yml`이 이 레포에 있다.
+## 하이라이트 스튜디오
 
-## 기준 문서
-- **ui → api 엔드포인트 스펙: 구글 스펙 시트 `spec_sheet_lol`** ([링크](https://docs.google.com/spreadsheets/d/1ktzJNw1eFwdPfRUiwNkzmhVgz8ZyxqiYMk721m9E6C8)). 엔드포인트마다 번호가 있고 코드의 `@extend_schema(summary="N. ...")`와 같다
-- 실제 요청·응답 모양: OpenAPI http://localhost:8002/api/docs/
-- 작업 규칙(스킬, 구조, 커밋): [`CLAUDE.md`](CLAUDE.md)
+| 레포 | 역할 |
+| --- | --- |
+| [video-analyzer](https://github.com/Video-local/video-analyzer) | 영상 분석, 장면 추천, 숏폼 렌더 (FastAPI) |
+| **video-api** (여기) | 결과 저장, 사람 검수, 장면 검색, 숏폼 요청 (Django REST) |
+| [video-ui](https://github.com/Video-local/video-ui) | 화면: 영상 올리기, 추천 장면, 검수, 숏폼 만들기 (Django 템플릿) |
 
-## 엔드포인트 묶음
-| 묶음 | 경로 | 코드 |
-|---|---|---|
-| 영상 · 분석 (장르 공통) | `/games`, `/games/{id}`, `/analyze`, `/cancel`, `/sources`, `/lines`, `/analysis` | `domain/common/games/` |
-| 사람 검수 | 대사 `/lines/{line_id}/review`, 장면 전환 `/cuts/reviews` · `/cuts/{transition_id}/review`(통과·불통 + 수정) · `/cuts`(추가) · `/cuts/added/{id}/remove`. 고친 컷은 `/analyze`로 context 를 돌릴 때 analyzer 에 넘어가 장면 구간에 반영 | `domain/common/games/` |
-| LoL 이벤트 · 추천 장면 | `/games/{id}/events` | `domain/esport/lol/` |
-| 숏폼 | `/games/{id}/shorts`(목록·만들기), `/games/{id}/scenes/search`(장면 검색: 문장 → 조건 → 장면, 두 장르), `/shorts/{id}`, `/shorts/{id}/remove` | `domain/common/shorts_views.py` |
-| 드라마 등장인물 | `/games/{id}/characters`, `/games/{id}/characters/{face_id}` | `domain/drama/` |
-| 스킬 평가 (경기와 무관) | `/skills/...` dev-workflow 의 `esports-dev` 스킬 사용 기록·선택 평가 | `skills/` |
-| 공통 | `GET /health` (db·저장소), 에러는 `{"error": "메시지"}` | `core/` |
+세 레포를 같이 띄우는 `docker-compose.yml`이 이 레포에 있습니다.
 
-GET · POST 만 쓴다 (지우기·고치기도 POST).
+## 주요 기능
 
-## 구조
-| 폴더 | 내용 |
-|---|---|
-| `core/` | `/health`, 에러 형식 |
-| `domain/common/` | 장르 공통: Video(영상 + analyzer 결과 JSON) · LineReview · CutReview · CutAdded, `games/`(엔드포인트·analyzer 호출·작업), `outputs.py` (Django 앱 이름은 `matches`) |
-| `domain/esport/` | LoL: LolGame(경기·세트·header) · Player(선수 한국어 이름), `lol/`(화면·이벤트 엔드포인트), `lol/lck/` · `lol/worlds/`(리그별 이름), 관리 명령 `import_outputs`·`sync_players` |
-| `domain/drama/` | 드라마: DramaEpisode(회차·TMDB) · Cast · Face, 등장인물 엔드포인트, `tmdb.py` |
-| `skills/` | 스킬 사용·평가 모델·엔드포인트 |
-| `config/` | 설정, `urls.py`, `storage.py`(MinIO/S3) |
+| 기능 | 설명 |
+| --- | --- |
+| 영상 · 분석 | 영상 등록, 분석 시작·중지, 단계별 결과 |
+| 사람 검수 | 장면 전환(통과·불통, 위치·종류 수정, 추가)과 대사(O/X, 고치기) |
+| 장면 검색 | 문장 → 검색 조건 → 장면 (LoL, 드라마 모두) |
+| 숏폼 | 고른 장면으로 숏폼 만들기, 목록, 지우기 |
+| 드라마 등장인물 | 얼굴과 배우 맞추기 |
 
-검수는 analyzer 결과와 따로 저장한다. 분석을 다시 돌려도 원래 전환·대사가 그대로면 남고, 달라진 것은 쓰지 않는다.
+## 핵심 구현
+
+### 1. 렌더를 기다리지 않는 숏폼 요청
+
+- api는 렌더 작업만 등록하고 바로 응답하며, 렌더는 analyzer가 줄을 세워 처리 (새 요청 응답 **12ms**, 로컬 측정)
+- 구간·자막·제목·분석 버전을 해시한 키에 DB 고유 제약을 걸어, 같은 요청은 렌더 없이 기존 숏폼을 돌려줌 (같은 요청 20번 응답 중간값 **4.3ms**)
+- analyzer가 재시작돼 작업 기록을 잃으면 같은 내용으로 다시 맡기고, 결과는 임시 파일에 쓴 뒤 이름을 바꿔 반쯤 쓴 파일이 보이지 않게 함
+
+### 2. 다시 분석해도 남는 검수
+
+검수는 분석 결과와 따로 저장합니다. 다시 분석해도 원래 장면 전환·대사가 그대로면 검수가 남고, 원래 결과가 바뀐 수정만 버립니다.
+
+### 3. 장르를 나눈 모델
+
+LoL만 다루던 영상 표를 공통 `Video`와 장르별 정보(`LolGame`, `DramaEpisode`)로 나누고, 코드도 `domain/common`, `domain/esport/lol`, `domain/drama`로 정리했습니다. 장르 정의(단계, 입력 칸, 상세 탭)는 analyzer 한 곳에 두고, api와 화면은 그 정의(`config/genres.json`)를 그대로 읽습니다.
+
+### 4. 스펙 먼저
+
+엔드포인트는 구글 스펙 시트에 번호를 붙여 먼저 정리한 뒤 구현합니다. 코드의 `@extend_schema(summary="N. ...")` 번호가 시트 번호와 같습니다.
 
 ## 실행
-Docker Compose v2.20 이상 (`depends_on` 의 `required: false`: analyzer 는 MinIO 가 준비된 뒤에 뜨고, minio 프로필 없이 바깥 S3 를 쓰면 기다리지 않음).
-```
+
+```bash
 cp .env.example .env
-python3 scripts/notify_failures.py &   # (선택) 분석이 실패하면 맥 알림센터로 알림
-docker compose up --build             # ui :8000 + api :8002 + analyzer :8001 + MinIO :9000(콘솔 :9001)
+docker compose up --build        # ui :8000 + api :8002 + analyzer :8001 + MinIO :9000
 docker compose exec api python manage.py test
-docker compose exec api python manage.py import_outputs <결과 이름> --match <op.gg 경기> --set <세트> [--video <원본 파일>]
 ```
-- `import_outputs`: analyzer 가 MinIO 에 올린 결과(`raw/<이름>/manifest.json` → analyzer.json)를 영상으로 저장한다. 올리지 않은 결과는 analyzer 에서 `python -m pipeline.store outputs/<이름>`
-- 원본 영상 재생 주소는 api `API_PUBLIC_URL/videos/{name}/file`(기본 `http://localhost:8002`, 영상 폴더 `VIDEOS_DIR` 읽기 전용 마운트). analyzer 는 compose 안 주소 `MAIN_URL` 로만 부른다
-- MinIO 버킷 `vod`: 분석 한 번(실행)마다 4자리 해시 폴더 — `raw/<영상>/<실행>/`(중간 결과 · 얼굴 · scene_index) · `lol/<리그>/<경기>/<세트>/<영상>/<실행>/analyzer.json` · `drama/<작품>/<회차>/<영상>/<실행>/analyzer.json`. 다시 분석해도 덮어쓰지 않고, api 는 `raw/<영상>/manifest.json` 의 가장 최근 실행을 읽는다 · `shorts/<key>.mp4` · `config/genres.json`(장르 정의). 쓰는 쪽은 analyzer, api 는 읽기만 (숏폼 지우기 제외)
+
+OpenAPI 문서는 http://localhost:8002/api/docs/ 에서 볼 수 있습니다. 엔드포인트 묶음, 폴더 구조, MinIO 저장 위치는 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)에 있습니다.
