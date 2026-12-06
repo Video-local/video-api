@@ -33,7 +33,7 @@ def save_video(out, work_name: str, title: str, lang: str, lol: dict | None = No
     lol 은 LoL 경기 정보 (opgg_match·set_number).
 
     - Video.results = 사람 검수 적용본 analyzer_fix.json 통째로 (12-06 부터 적용본만, 원본만 있는 예전 실행은 MissingFix),
-      original_lines = 원본 analyzer.json 의 대사 (대사 검수 화면), run_log = 단계 상태(runlog), transitions = 원래 장면 전환(컷 검수)
+      original_lines = 원본 analyzer.json 의 대사 (대사 검수 화면), analyzed_at = 원본 created_at (숏폼 key), run_log = 단계 상태(runlog), transitions = 원래 장면 전환(컷 검수)
     - keep_status: 분석 상태(analyze_status)를 그대로 둔다 (검수만 다시 적용했을 때, games/fix.py)
     - LoL: header.context(op.gg 경기 정보) → esport.LolGame.header (op.gg 에서 못 받았으면 비어 있어 이전 헤더를 둔다),
       단계 상태 · 전환은 analyzer.json header 에서
@@ -75,6 +75,7 @@ def save_video(out, work_name: str, title: str, lang: str, lol: dict | None = No
         defaults={"title": title, "language": lang, "genre": genre, "duration": bundle.duration(data),
                   "run_log": run_log, "transitions": transitions, "results": data,
                   "original_lines": bundle.lines(original) if original else [],
+                  "analyzed_at": (original or data).get("created_at") or "",
                   **({} if keep_status else {"analyze_status": AnalyzeStatus.DONE if data else AnalyzeStatus.PENDING}),
                   **({"scene_index": scene_index} if scene_index is not None else {}),
                   **{k: v for k, v in extra.items() if k != "genre"}})  # 장르: 준 값 > 원래 장르 > analyzer.json 장르

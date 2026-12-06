@@ -42,6 +42,8 @@ class Video(models.Model):
     original_lines = models.JSONField(default=list, blank=True)
     # results 에 적용된 사람 검수(reviews.job_review)의 해시 (domain/common/games/fix.py). 지금 검수와 다르면 적용본을 다시 만든다
     fix_review = models.CharField(max_length=64, blank=True)
+    # 원본 analyzer.json 의 created_at (분석을 돌릴 때만 바뀐다. 검수 적용본은 고칠 때마다 다시 만들어 created_at 이 바뀜). 숏폼 key 의 분석 버전
+    analyzed_at = models.CharField(max_length=40, blank=True)
     scene_index = models.JSONField(default=dict, blank=True)  # 검색용 장면 목록 (analyzer raw/<영상>/<실행>/scene_index.json, 18번)
     # segments 단계가 감지한 원래 장면 전환 [{id(정수), start_sec, end_sec, kind, black}] (컷 검수 19~22번):
     # 드라마 cuts.json, LoL analyzer.json header.transitions (앞뒤 구간 before · after 도 있음)

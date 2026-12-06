@@ -91,8 +91,11 @@ def overlay(v: Video, segments: list[dict], title: str) -> dict:
 
 
 def make_key(v: Video, segments: list[dict], title: str, event_ids: list, ov: dict) -> str:
-    """같은 입력이면 같은 key. 분석을 다시 돌리거나(analyzer.json created_at 이 바뀜) 화면 구성·영상 위 글자가 바뀌면 다른 key."""
-    raw = json.dumps({"work": v.work_name, "version": (v.results or {}).get("created_at", ""), "segments": segments,
+    """같은 입력이면 같은 key. 분석을 다시 돌리거나(원본 analyzer.json created_at = Video.analyzed_at 이 바뀜) 화면 구성·영상 위 글자가
+    바뀌면 다른 key. 검수를 고쳐 적용본만 다시 만든 것(results.created_at 만 바뀜)으로는 다시 렌더하지 않는다: 숏폼 화면에 자막이 없어
+    검수가 영상을 바꾸지 않는다 (구간이 바뀌면 segments 로 다른 key). analyzed_at 이 없는 옛 행은 results.created_at."""
+    version = v.analyzed_at or (v.results or {}).get("created_at", "")
+    raw = json.dumps({"work": v.work_name, "version": version, "segments": segments,
                       "title": title, "events": sorted(event_ids), "layout": [layout_of(v), LAYOUT_VERSION], "overlay": ov},
                      ensure_ascii=False, sort_keys=True)
     return "s" + hashlib.sha256(raw.encode()).hexdigest()[:24]

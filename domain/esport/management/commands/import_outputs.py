@@ -13,7 +13,9 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
+from core.exceptions import ApiError
 from domain.common import bundle
+from domain.common.games import analyzer, fix
 from domain.common.outputs import save_video, stored
 from domain.esport.models import LolGame
 
@@ -44,9 +46,24 @@ class Command(BaseCommand):
         lol = {"opgg_match": match, "set_number": set_number} if match else None
         extra = {"playback_name": video} if video else {}
         try:
-            video = save_video(out, work_name, title or work_name, lang, lol=lol, **extra)
+            try:
+                # fix_review 를 비워 둔다: 넣는 적용본이 어떤 검수로 만들어졌는지 모른다 (CLI 로 돌린 결과 등) → 아래에서 DB 검수로 맞춤
+                video = save_video(out, work_name, title or work_name, lang, lol=lol, fix_review="", **extra)
+            except bundle.MissingFix:
+                # 검수 적용본이 없는 예전 실행: analyzer 에 빈 검수로 적용본을 만들게 하고 다시 읽는다 (처음 넣는 영상은 DB 검수가 없다)
+                self.stdout.write("검수 적용본(analyzer_fix.json)이 없어 analyzer 에 만들게 합니다")
+                analyzer.rebuild_bundle(work_name, {"cut_fixes": [], "lines": [], "added": []})
+                video = save_video(stored(work_name), work_name, title or work_name, lang, lol=lol, fix_review="", **extra)
         except bundle.UnsupportedBundle as e:
             raise CommandError(str(e)) from e
+        except ApiError as e:
+            raise CommandError(f"analyzer 가 검수 적용본을 만들지 못했습니다 ({e.status}): {e.message}") from e
+        try:
+            if fix.AUTO and fix.rebuild(video):  # DB 에 검수가 있으면 그것으로 적용본을 맞춘다 (명령이 끝나면 백그라운드 스레드도 끝나므로 바로)
+                self.stdout.write("DB 검수로 검수 적용본을 다시 만듦")
+            video.refresh_from_db()
+        except ApiError as e:
+            self.stderr.write(f"검수 적용본을 DB 검수로 맞추지 못했습니다 ({e.status}): {e.message}. 나중에 python manage.py rebuild_fix {work_name}")
         stages = ", ".join(s["stage"] for s in video.run_log) or "없음"
         has_header = "있음" if LolGame.of(video).header else "없음 (header 단계를 돌리면 생김)"
         self.stdout.write(self.style.SUCCESS(f"{video.id} {video.title} | 단계 {stages} | 경기 정보 {has_header}"))

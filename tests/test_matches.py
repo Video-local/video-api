@@ -92,6 +92,43 @@ class SaveVideoTest(TestCase):
             call_command("import_outputs", "game_1080", "--video", "../x.mp4", stdout=out)
 
 
+class ImportFixTest(TestCase):
+    """import_outputs 와 검수 적용본 (12-06): 적용본이 없는 예전 실행은 analyzer 에 만들게 하고, 넣은 뒤 DB 검수로 맞춘다."""
+
+    def setUp(self):
+        self.files = {"raw/g1/manifest.json": {"work_name": "g1", "bundle_key": "lol/g1/a1/analyzer.json", "raw_prefix": "raw/g1/a1/"},
+                      "lol/g1/a1/analyzer.json": bundles.lol(lines=[])}
+        self.enterContext(mock.patch("config.storage.get_json", side_effect=lambda k: self.files.get(k)))
+
+    def make_fix(self, work_name, review):
+        self.files["raw/g1/manifest.json"] = {**self.files["raw/g1/manifest.json"], "fix_key": "lol/g1/a1/analyzer_fix.json"}
+        self.files["lol/g1/a1/analyzer_fix.json"] = {**bundles.lol(lines=[]), "created_at": "2026-12-06T00:00:00+00:00"}
+        return {"work_name": work_name, "genre": "lol", "fix_key": "lol/g1/a1/analyzer_fix.json", "scene_index": False}
+
+    def test_old_run_gets_fix(self):
+        from domain.common.games import analyzer, fix
+        with mock.patch.object(analyzer, "rebuild_bundle", side_effect=self.make_fix) as call, mock.patch.object(fix, "AUTO", True):
+            call_command("import_outputs", "g1", stdout=open("/dev/null", "w"))
+        v = Video.objects.get(work_name="g1")
+        self.assertEqual(call.call_args_list[0].args, ("g1", {"cut_fixes": [], "lines": [], "added": []}))
+        self.assertEqual(v.results["created_at"], "2026-12-06T00:00:00+00:00")  # 적용본을 읽음
+        self.assertFalse(fix.stale(v))  # 넣은 뒤 DB 검수(빈 검수)로 맞춤
+
+    def test_reimport_resets_fix_review(self):
+        """다시 넣은 적용본은 어떤 검수로 만들었는지 모른다 → fix_review 를 비워 다음에 DB 검수로 다시 맞추게."""
+        self.make_fix("g1", {})
+        Video.objects.create(title="t", work_name="g1", fix_review="old")
+        call_command("import_outputs", "g1", stdout=open("/dev/null", "w"))
+        self.assertEqual(Video.objects.get(work_name="g1").fix_review, "")
+
+    def test_analyzer_down_is_command_error(self):
+        from core.exceptions import ApiError
+        from domain.common.games import analyzer
+        with mock.patch.object(analyzer, "rebuild_bundle", side_effect=ApiError("analyzer 에 연결하지 못했습니다", 502)):
+            with self.assertRaisesRegex(CommandError, "검수 적용본을 만들지 못했습니다"):
+                call_command("import_outputs", "g1", stdout=open("/dev/null", "w"))
+
+
 class MatchInfoTest(TestCase):
     def test_detail_match_from_header(self):
         v = Video.objects.create(title="t", work_name="t")

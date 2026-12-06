@@ -128,7 +128,19 @@ class LolShortsTest(TestCase):
         segs = [{"start_sec": 1.0, "end_sec": 2.0}]
         ov = sh.overlay(self.v, segs, "t")
         a = sh.make_key(self.v, segs, "t", [], ov)
-        self.v.results = {**self.v.results, "created_at": "2026-12-02T00:00:00+00:00"}  # 분석을 다시 돌림
+        self.v.results = {**self.v.results, "created_at": "2026-12-02T00:00:00+00:00"}  # 분석을 다시 돌림 (analyzed_at 없는 옛 행)
+        self.assertNotEqual(a, sh.make_key(self.v, segs, "t", [], ov))
+
+    def test_key_same_when_only_review_fix_rebuilt(self, _src):
+        """검수를 고쳐 적용본만 다시 만들면(results.created_at 만 바뀜) 같은 key: 같은 숏폼을 다시 렌더하지 않는다.
+        분석을 다시 돌리면(원본 created_at = analyzed_at 이 바뀜) 다른 key."""
+        segs = [{"start_sec": 1.0, "end_sec": 2.0}]
+        ov = sh.overlay(self.v, segs, "t")
+        self.v.analyzed_at = "2026-12-01T00:00:00+00:00"
+        a = sh.make_key(self.v, segs, "t", [], ov)
+        self.v.results = {**self.v.results, "created_at": "2026-12-06T00:00:00+00:00"}
+        self.assertEqual(a, sh.make_key(self.v, segs, "t", [], ov))
+        self.v.analyzed_at = "2026-12-07T00:00:00+00:00"
         self.assertNotEqual(a, sh.make_key(self.v, segs, "t", [], ov))
 
 
