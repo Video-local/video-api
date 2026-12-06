@@ -77,7 +77,12 @@ def _job(j: SkillEvalJob) -> dict:
             "finished_at": j.finished_at.isoformat() if j.finished_at else None}
 
 
-@extend_schema(tags=["skills"], summary="스킬별 집계 (사용 기록 + 선택 평가)")
+def _flag(request, name: str) -> bool:
+    """?name=1 · true 이면 켬."""
+    return request.query_params.get(name, "").lower() in ("1", "true")
+
+
+@extend_schema(tags=["skills"], summary="스킬별 집계 (사용 기록 + 선택 평가). ?rejudge=1 지금 정답으로 · ?common=1 비교 묶음과 공통 요청만")
 @api_view(["GET"])
 def skill_list(request):
     try:
@@ -87,7 +92,8 @@ def skill_list(request):
     if not 1 <= days <= 365:
         raise ApiError("days 는 1~365 사이여야 합니다")
     data = stats.summary(request.query_params.get("batch") or None, days,
-                         compare=request.query_params.get("compare") or None)
+                         compare=request.query_params.get("compare") or None,
+                         rejudge=_flag(request, "rejudge"), common=_flag(request, "common"))
     active = SkillEvalJob.objects.filter(status__in=ACTIVE).first()
     data["job"] = _job(active) if active else None
     data["runner"] = _runner(EvalRunner.get())
@@ -122,7 +128,8 @@ def skill_evals(request):
         if only not in ("failed", "miss", "wrong", "all"):
             raise ApiError("only 는 failed, miss, wrong, all 중 하나입니다")
         return Response({"cases": stats.cases(request.query_params.get("batch") or None,
-                                              request.query_params.get("skill") or None, only)})
+                                              request.query_params.get("skill") or None, only,
+                                              rejudge=_flag(request, "rejudge"))})
     batch = request.data.get("batch")
     if not isinstance(batch, str) or not batch.strip():
         raise ApiError("batch 가 필요합니다")
@@ -144,6 +151,7 @@ def skill_evals(request):
             if verdict not in Verdict.values:
                 raise ApiError(f"verdict 는 {', '.join(Verdict.values)} 중 하나입니다")
             expect, got = row.get("expect") or "", row.get("got") or ""
+            at_run = {"expect_at_run": expect, "verdict_at_run": verdict}  # 보낸 줄 그대로 (실행 당시)
             case = known.get(case_id)
             if case and case.change == "remove":
                 continue
@@ -151,7 +159,7 @@ def skill_evals(request):
                 expect, fields["kind"] = case.expect, case.kind
                 verdict = stats.judge(expect, got)
             SkillEvalRun.objects.update_or_create(batch=batch.strip()[:100], case_id=case_id[:100], run=run, defaults={
-                **fields, "verdict": verdict, "expect": expect, "got": got,
+                **fields, **at_run, "verdict": verdict, "expect": expect, "got": got,
                 "first_tool": row.get("first_tool") or "", "first_input": str(row.get("first_input") or "")[:300],
                 "input_tokens": _number(row.get("input_tokens")) or 0,
                 "sec": _number(row.get("sec"), float) or 0, "ran_at": _time(row.get("at"), "at")})
@@ -179,6 +187,8 @@ def eval_jobs(request):
         raise ApiError("batch 가 필요합니다")
     if "/" in batch or batch.startswith("."):
         raise ApiError("batch 에는 / 를 쓸 수 없습니다")  # 실행기가 파일 이름으로 쓴다
+    if kind == "eval" and batch.strip().startswith(stats.FROZEN_PREFIXES):
+        raise ApiError(f"{batch} 는 고정 결과(기준·채택)라 새 실행을 붙이지 않습니다. 예: current-{model}")
     if model not in MODELS:
         raise ApiError(f"model 은 {', '.join(MODELS)} 중 하나입니다")
     if not isinstance(skills, list) or not all(isinstance(s, str) and s for s in skills):

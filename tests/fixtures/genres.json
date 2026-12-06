@@ -1,0 +1,316 @@
+{
+ "version": 1,
+ "default": "lol",
+ "default_upload": "drama",
+ "genres": [
+  {
+   "key": "lol",
+   "label": "LoL 중계",
+   "clue": "킬 피드 · 점수판 · 해설로 장면을 찾아요",
+   "stages": [
+    "header",
+    "preprocess",
+    "segments",
+    "roi_ocr",
+    "asr",
+    "timeline",
+    "context",
+    "shorts"
+   ],
+   "stage_info": {
+    "header": {
+     "label": "경기 정보",
+     "note": "op.gg 에서 경기·선수 정보를 가져와요",
+     "run_label": "경기 정보 (op.gg, 경기·세트가 있을 때)"
+    },
+    "preprocess": {
+     "label": "전처리",
+     "note": "영상을 분석하기 좋게 다듬어요",
+     "run_label": "전처리"
+    },
+    "segments": {
+     "label": "화면 종류",
+     "note": "컷이 바뀌는 지점을 찾아 장면을 나눠요 (LoL 은 경기·리플레이·쉬는 시간까지)",
+     "run_label": "장면 나누기 (컷 전환, LCK 는 경기·리플레이·쉬는 시간까지)"
+    },
+    "roi_ocr": {
+     "label": "화면 OCR",
+     "note": "화면의 시간·킬 수를 읽어요",
+     "run_label": "화면 OCR"
+    },
+    "asr": {
+     "label": "받아쓰기",
+     "note": "해설을 글로 옮겨요",
+     "run_label": "받아쓰기"
+    },
+    "timeline": {
+     "label": "이벤트",
+     "note": "킬·오브젝트 이벤트를 영상 시간에 맞춰요",
+     "run_label": "이벤트 (op.gg, 화면 OCR 뒤)"
+    },
+    "context": {
+     "label": "바디",
+     "note": "이벤트 앞뒤 해설로 장면 구간을 잡아요",
+     "run_label": "바디 (이벤트 뒤)"
+    },
+    "shorts": {
+     "label": "추천 장면",
+     "note": "하이라이트에 넣을 장면을 골라 순위를 매겨요",
+     "run_label": "숏폼 후보 (받아쓰기·바디 뒤)"
+    }
+   },
+   "form": {
+    "fields": [
+     {
+      "name": "match",
+      "label": "경기",
+      "hint": "op.gg 경기 번호",
+      "type": "number",
+      "placeholder": "32706",
+      "min": 1
+     },
+     {
+      "name": "set",
+      "label": "세트",
+      "type": "number",
+      "placeholder": "1",
+      "min": 1,
+      "max": 5
+     }
+    ],
+    "note": "경기 번호는 esports.op.gg/matches/32706/… 주소의 숫자예요. 넣으면 선수·킬 정보를 op.gg 에서 가져와요. 비워도 돼요.",
+    "time_note": "17분 영상 기준 화면 OCR 약 12분, 받아쓰기 약 13분."
+   },
+   "tabs": [
+    "shorts",
+    "make",
+    "review",
+    "json"
+   ],
+   "apply_stages": [
+    "context",
+    "shorts"
+   ],
+   "shorts": {
+    "layout": "lol",
+    "pre_sec": 6.0,
+    "post_sec": 4.0
+   },
+   "schema_major": 2,
+   "side_files": [],
+   "storage": "lol/{league}/{match}/{set}",
+   "scene_vocab": {
+    "action": [
+     "kill",
+     "objective",
+     "tower"
+    ],
+    "role": [
+     "killer",
+     "victim",
+     "assist"
+    ],
+    "tags": [
+     "first_blood",
+     "multikill",
+     "teamfight",
+     "grubs",
+     "herald",
+     "baron",
+     "dragon",
+     "elder",
+     "atakhan",
+     "blue",
+     "red"
+    ]
+   },
+   "scene_labels": {
+    "kill": "킬",
+    "objective": "오브젝트",
+    "tower": "타워",
+    "killer": "킬",
+    "victim": "데스",
+    "assist": "어시스트",
+    "first_blood": "퍼스트 블러드",
+    "multikill": "멀티킬",
+    "teamfight": "한타",
+    "grubs": "유충",
+    "herald": "전령",
+    "baron": "바론",
+    "dragon": "드래곤",
+    "elder": "장로",
+    "atakhan": "아타칸",
+    "blue": "블루",
+    "red": "레드"
+   },
+   "scene_hint": "'X 킬' · 'X 가 잡은' 은 X 가 killer, 'X 가 죽는' · 'X 데스' 는 victim, 'X 어시스트' 는 assist. 챔피언 이름은 그 챔피언을 한 선수. 오브젝트 이름(바론 · 드래곤 · 유충 · 전령 · 장로 · 아타칸)은 태그. '한타' 는 teamfight, 'N 번째 한타' · '마지막 한타' 는 [묶음] (마지막 = 가장 큰 번호).",
+   "context_keys": [
+    "match",
+    "set",
+    "terms_extra",
+    "review"
+   ],
+   "upload_default": false
+  },
+  {
+   "key": "drama",
+   "label": "드라마",
+   "clue": "등장인물 · 대사 흐름으로 장면을 찾아요",
+   "stages": [
+    "header",
+    "preprocess",
+    "segments",
+    "asr",
+    "subtitles",
+    "characters",
+    "voice",
+    "vlm",
+    "highlights"
+   ],
+   "stage_info": {
+    "header": {
+     "label": "작품·출연진",
+     "note": "TMDB 에서 작품·출연진·배우 사진을 가져와요",
+     "run_label": "작품·출연진 (TMDB, 작품 이름이 있을 때)"
+    },
+    "preprocess": {
+     "label": "전처리",
+     "note": "영상을 분석하기 좋게 다듬어요",
+     "run_label": "전처리"
+    },
+    "segments": {
+     "label": "장면 나누기",
+     "note": "컷이 바뀌는 지점을 찾아 장면을 나눠요",
+     "run_label": "장면 나누기 (컷 전환)"
+    },
+    "asr": {
+     "label": "받아쓰기",
+     "note": "대사를 글로 옮기고 배역 이름을 바로잡아요",
+     "run_label": "받아쓰기"
+    },
+    "subtitles": {
+     "label": "자막 읽기",
+     "note": "일본어 같은 외국어 대사의 화면 한국어 자막을 읽어요",
+     "run_label": "자막 읽기"
+    },
+    "characters": {
+     "label": "등장인물",
+     "note": "영상 속 얼굴을 모아 출연진과 맞춰요",
+     "run_label": "등장인물 (얼굴 묶기 · TMDB 배우 맞추기, 장면 나누기 뒤)"
+    },
+    "voice": {
+     "label": "목소리 묶기",
+     "note": "대사마다 목소리를 묶고 누가 말했는지 정해요",
+     "run_label": "목소리 묶기"
+    },
+    "vlm": {
+     "label": "장면 설명",
+     "note": "AI 가 컷마다 화면을 보고 무슨 장면인지 적어요",
+     "run_label": "장면 설명 (AI 가 컷마다 화면을 봄, Gemini 비용 있음)"
+    },
+    "highlights": {
+     "label": "추천 장면",
+     "note": "AI 가 대사를 읽고 하이라이트 장면을 골라 제목을 붙여요",
+     "run_label": "추천 장면"
+    }
+   },
+   "form": {
+    "fields": [
+     {
+      "name": "tmdb_query",
+      "label": "작품 찾기",
+      "hint": "TMDB",
+      "type": "search",
+      "placeholder": "작품 이름",
+      "grow": true
+     },
+     {
+      "name": "episode",
+      "label": "회차",
+      "type": "number",
+      "placeholder": "1",
+      "min": 1
+     }
+    ],
+    "note": "작품을 고르면 출연진과 배우 사진을 불러와 등장인물 얼굴에 이름을 자동으로 붙여요.",
+    "time_note": ""
+   },
+   "tabs": [
+    "shorts",
+    "make",
+    "characters",
+    "review",
+    "json"
+   ],
+   "apply_stages": [
+    "vlm",
+    "highlights"
+   ],
+   "shorts": {
+    "layout": "drama",
+    "pre_sec": 0.0,
+    "post_sec": 0.0
+   },
+   "schema_major": 3,
+   "side_files": [
+    "show",
+    "faces",
+    "cuts",
+    "highlights",
+    "run"
+   ],
+   "storage": "drama/{show}/{episode}",
+   "scene_vocab": {
+    "action": [
+     "talk",
+     "fight",
+     "chase",
+     "embrace",
+     "cry",
+     "shock",
+     "walk",
+     "look",
+     "none"
+    ],
+    "role": [
+     "on_screen",
+     "speaker"
+    ],
+    "tags": [
+     "tension",
+     "joy",
+     "sad",
+     "anger",
+     "fear",
+     "intense"
+    ]
+   },
+   "scene_labels": {
+    "talk": "대화",
+    "fight": "몸싸움",
+    "chase": "추격",
+    "embrace": "포옹",
+    "cry": "울음",
+    "shock": "놀람",
+    "walk": "걷기",
+    "look": "바라봄",
+    "none": "",
+    "on_screen": "화면",
+    "speaker": "말함",
+    "tension": "긴장",
+    "joy": "기쁨",
+    "sad": "슬픔",
+    "anger": "분노",
+    "fear": "두려움",
+    "intense": "격함"
+   },
+   "scene_hint": "'말하는' · '대화하는' 은 action talk (role 은 null: 말한 사람 이름은 아직 드물다). 웃는 · 기쁜 = joy, 긴장 = tension, 슬픈 = sad, 화난 = anger, 무서운 = fear 태그. 놀라는 = action shock. 안는 · 포옹 · 손잡는 = embrace, 우는 = cry, 걷는 = walk, 쳐다보는 = look.",
+   "context_keys": [
+    "tmdb_query",
+    "episode",
+    "review"
+   ],
+   "upload_default": true
+  }
+ ]
+}

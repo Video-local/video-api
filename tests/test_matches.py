@@ -2,6 +2,7 @@
 
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 from django.core.management import CommandError, call_command
 from django.test import TestCase
@@ -51,31 +52,81 @@ class SaveVideoTest(TestCase):
         v = outputs.save_video(self.out, "game_1080", "t", "ko")
         self.assertEqual(v.lol.header, HEADER)  # 이전 헤더를 둔다
 
+    def test_storage_down_is_command_error(self):
+        """MinIO 에 못 닿으면 traceback 대신 CommandError 한 줄 (코드 리뷰 12-04)."""
+        with mock.patch("domain.esport.management.commands.import_outputs.stored", side_effect=ConnectionError("연결 안 됨")):
+            with self.assertRaisesRegex(CommandError, "MinIO 를 읽지 못했습니다"):
+                call_command("import_outputs", "game_1080", stdout=open("/dev/null", "w"))
+
     def test_old_version_rejected(self):
         self.write({"schema_version": 1, "header": {"genre": "lol"}, "segments": []})
         with self.assertRaises(bundle.UnsupportedBundle):
             outputs.save_video(self.out, "game_1080", "t", "ko")
         self.write(bundles.lol(version="3.0.0"))  # LoL 앞자리는 2
         with self.assertRaises(CommandError):
-            call_command("import_outputs", "game_1080", "--outputs-dir", self.tmp.name, stdout=open("/dev/null", "w"))
+            call_command("import_outputs", "game_1080", stdout=open("/dev/null", "w"))
         self.assertFalse(Video.objects.exists())
+
+    def stored(self):
+        """import_outputs 가 MinIO 대신 임시 폴더를 읽게."""
+        from domain.common import bundle
+        return mock.patch("domain.esport.management.commands.import_outputs.stored",
+                          side_effect=lambda name: bundle.LocalSource(Path(self.tmp.name) / name))
 
     def test_import_outputs_records_match_set(self):
         self.write(bundles.lol(context=HEADER))
-        call_command("import_outputs", "game_1080", "--match", "32706", "--set", "2",
-                     "--outputs-dir", self.tmp.name, stdout=open("/dev/null", "w"))
+        with self.stored():
+            call_command("import_outputs", "game_1080", "--match", "32706", "--set", "2", stdout=open("/dev/null", "w"))
         v = Video.objects.get(work_name="game_1080")
         self.assertEqual((v.lol.opgg_match, v.lol.set_number, v.lol.header["match"]["set"]), (32706, 2, 2))
 
     def test_import_outputs_video_name(self):
         out = open("/dev/null", "w")
-        call_command("import_outputs", "game_1080", "--video", "game.mp4", "--outputs-dir", self.tmp.name, stdout=out)
+        self.enterContext(self.stored())
+        call_command("import_outputs", "game_1080", "--video", "game.mp4", stdout=out)
         v = Video.objects.get(work_name="game_1080")
         self.assertEqual((v.playback_name, v.video_name), ("game.mp4", ""))  # 재분석 대상(video_name)은 그대로
-        call_command("import_outputs", "game_1080", "--outputs-dir", self.tmp.name, stdout=out)
+        call_command("import_outputs", "game_1080", stdout=out)
         self.assertEqual(Video.objects.get(work_name="game_1080").playback_name, "game.mp4")  # 안 주면 그대로
         with self.assertRaises(CommandError):
-            call_command("import_outputs", "game_1080", "--video", "../x.mp4", "--outputs-dir", self.tmp.name, stdout=out)
+            call_command("import_outputs", "game_1080", "--video", "../x.mp4", stdout=out)
+
+
+class ImportFixTest(TestCase):
+    """import_outputs 와 검수 적용본 (12-06): 적용본이 없는 예전 실행은 analyzer 에 만들게 하고, 넣은 뒤 DB 검수로 맞춘다."""
+
+    def setUp(self):
+        self.files = {"raw/g1/manifest.json": {"work_name": "g1", "bundle_key": "lol/g1/a1/analyzer.json", "raw_prefix": "raw/g1/a1/"},
+                      "lol/g1/a1/analyzer.json": bundles.lol(lines=[])}
+        self.enterContext(mock.patch("config.storage.get_json", side_effect=lambda k: self.files.get(k)))
+
+    def make_fix(self, work_name, review):
+        self.files["raw/g1/manifest.json"] = {**self.files["raw/g1/manifest.json"], "fix_key": "lol/g1/a1/analyzer_fix.json"}
+        self.files["lol/g1/a1/analyzer_fix.json"] = {**bundles.lol(lines=[]), "created_at": "2026-12-06T00:00:00+00:00"}
+        return {"work_name": work_name, "genre": "lol", "fix_key": "lol/g1/a1/analyzer_fix.json", "scene_index": False}
+
+    def test_old_run_gets_fix(self):
+        from domain.common.games import analyzer, fix
+        with mock.patch.object(analyzer, "rebuild_bundle", side_effect=self.make_fix) as call, mock.patch.object(fix, "AUTO", True):
+            call_command("import_outputs", "g1", stdout=open("/dev/null", "w"))
+        v = Video.objects.get(work_name="g1")
+        self.assertEqual(call.call_args_list[0].args, ("g1", {"cut_fixes": [], "lines": [], "added": []}))
+        self.assertEqual(v.results["created_at"], "2026-12-06T00:00:00+00:00")  # 적용본을 읽음
+        self.assertFalse(fix.stale(v))  # 넣은 뒤 DB 검수(빈 검수)로 맞춤
+
+    def test_reimport_resets_fix_review(self):
+        """다시 넣은 적용본은 어떤 검수로 만들었는지 모른다 → fix_review 를 비워 다음에 DB 검수로 다시 맞추게."""
+        self.make_fix("g1", {})
+        Video.objects.create(title="t", work_name="g1", fix_review="old")
+        call_command("import_outputs", "g1", stdout=open("/dev/null", "w"))
+        self.assertEqual(Video.objects.get(work_name="g1").fix_review, "")
+
+    def test_analyzer_down_is_command_error(self):
+        from core.exceptions import ApiError
+        from domain.common.games import analyzer
+        with mock.patch.object(analyzer, "rebuild_bundle", side_effect=ApiError("analyzer 에 연결하지 못했습니다", 502)):
+            with self.assertRaisesRegex(CommandError, "검수 적용본을 만들지 못했습니다"):
+                call_command("import_outputs", "g1", stdout=open("/dev/null", "w"))
 
 
 class MatchInfoTest(TestCase):

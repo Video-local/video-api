@@ -27,6 +27,13 @@ def scenes(v: Video) -> list[dict]:
                     "cuts": x.get("cuts") or [], "events": [], "rank": x.get("rank"), "title": x.get("title"),
                     "titles": x.get("titles") or [], "reason": x.get("reason") or "",
                     "clip": {"start_sec": x["start_sec"], "end_sec": x["end_sec"]}, "source": x.get("source"),
-                    "warnings": x.get("warnings") or [], "line_ids": [bundle.num(i) for i in x.get("line_ids") or []],
+                    "warnings": x.get("warnings") or [], **_line_refs(x.get("line_ids") or []),
                     "characters": [people[c] for c in x.get("characters") or [] if c in people]})
     return sorted(out, key=lambda s: s["rank"] or 999)
+
+
+def _line_refs(ids: list) -> dict:
+    """analyzer line_ids [시작, 끝] → {line_ids, added_ids} 같은 자리끼리 (4번 대사처럼 ASR 대사는 line_ids 번호,
+    사람이 추가한 대사 "added-003" 은 line_ids null · added_ids 번호). 끝 숫자만 떼면 ASR 3번으로 착각한다 (12-06)."""
+    added = [bundle.num(i) if str(i).startswith("added-") else None for i in ids]
+    return {"line_ids": [None if a is not None else bundle.num(i) for i, a in zip(ids, added)], "added_ids": added}

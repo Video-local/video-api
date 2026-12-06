@@ -5,7 +5,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from core.exceptions import ApiError, get_or_404
-from domain.common import shorts
+from domain.common import scene_search, shorts
 from domain.common.games.views import _video
 from domain.common.models import Short
 
@@ -39,8 +39,8 @@ def game_shorts(request, pk: int):
     ids = data.get("event_ids")
     if not isinstance(ids, list) or not ids or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
         raise ApiError("event_ids 는 이벤트 번호 목록이어야 합니다")
-    short, created = shorts.request_events(v, sorted(set(ids)), _pad(data, "pre_sec", shorts.PRE_SEC),
-                                           _pad(data, "post_sec", shorts.POST_SEC))
+    pre, post = shorts.pads(v)
+    short, created = shorts.request_events(v, sorted(set(ids)), _pad(data, "pre_sec", pre), _pad(data, "post_sec", post))
     return Response(shorts.as_json(short), status=201 if created else 200)
 
 
@@ -59,11 +59,12 @@ def short_remove(request, pk: int):
     return Response({"id": pk, "removed": True})
 
 
-@extend_schema(tags=["shorts"], summary="18. 모음 숏폼 요청 글 → 조건 (LLM, LoL, 같은 글은 1시간 저장)")
+@extend_schema(tags=["shorts"], summary="18. 장면 검색: 문장 → 조건 → 장면 (LLM, 두 장르, 같은 글은 1시간 저장)")
 @api_view(["POST"])
-def game_shorts_query(request, pk: int):
+def game_scene_search(request, pk: int):
+    """고른 장면은 15번(segments)으로 숏폼을 만든다. 12-04 LoL 전용 shorts/query 를 대신한다."""
     v = _video(pk)
     text = request.data.get("text")
-    if not isinstance(text, str) or not text.strip() or len(text) > 200:
-        raise ApiError("text 는 1~200자 문자열이어야 합니다")
-    return Response(shorts.query(v, text.strip()))
+    if not isinstance(text, str) or not text.strip() or len(text) > scene_search.MAX_TEXT:
+        raise ApiError(f"text 는 1~{scene_search.MAX_TEXT}자 글이어야 합니다")
+    return Response(scene_search.search(v, text.strip()))

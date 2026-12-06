@@ -1,7 +1,7 @@
 """드라마 인물별 등장 구간: "가경 장면 모음" 같은 인물 숏폼 재료 (LoL 의 킬한 선수로 고르기와 같은 자리).
 
 analyzer.json 의 장면(cut.fields.characters: 그 장면에 얼굴이 나온 인물 id)으로 만든다. 다시 분석하지 않는다.
-사람이 고친 컷이 반영된 장면이라 컷 검수 → 숏폼에 반영 뒤에는 고친 컷 기준이다.
+analyzer.json 은 사람 검수 적용본(analyzer_fix.json)이라 고친 컷 · 대사 기준이다 (검수를 고치면 몇 초 안에 바뀜, 12-06).
 대화는 두 사람 얼굴이 번갈아 나오므로(앞뒤 반응 숏), 그 사람이 MERGE_GAP_SEC 안에 다시 나오면 한 구간으로 잇는다.
 """
 
@@ -26,7 +26,7 @@ def appearances(data: dict | None) -> dict[str, list[dict]]:
                 got[-1][1] = max(got[-1][1], f["to_sec"])
             else:
                 got.append([f["from_sec"], f["to_sec"]])
-    lines = bundle.lines(data)
+    lines = bundle.fixed_lines(data)  # 검수 적용본 대사 그대로 (고친 문장, 지운 대사 없음, 추가한 대사 포함)
     out: dict[str, list[dict]] = {}
     for cid, rows in spans.items():
         items = []
