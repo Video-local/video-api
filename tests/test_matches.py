@@ -110,7 +110,7 @@ class ImportFixTest(TestCase):
         with mock.patch.object(analyzer, "rebuild_bundle", side_effect=self.make_fix) as call, mock.patch.object(fix, "AUTO", True):
             call_command("import_outputs", "g1", stdout=open("/dev/null", "w"))
         v = Video.objects.get(work_name="g1")
-        self.assertEqual(call.call_args_list[0].args, ("g1", {"cut_fixes": [], "lines": [], "added": []}))
+        self.assertEqual(call.call_args_list[0].args, ("g1", {"cut_fixes": [], "lines": [], "added": [], "faces": []}))
         self.assertEqual(v.results["created_at"], "2026-12-06T00:00:00+00:00")  # 적용본을 읽음
         self.assertFalse(fix.stale(v))  # 넣은 뒤 DB 검수(빈 검수)로 맞춤
 
